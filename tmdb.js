@@ -37,6 +37,13 @@ const serviceLogo = s => s.ids.map(id => provLogo[id]).find(Boolean) || '';
 const myServiceIds = () => settings.myServices.flatMap(k => SERVICES.find(s => s.key === k)?.ids || []);
 
 const tmdbCache = new Map();
+// Bei „zu viele Anfragen“ (429) kurz warten und nochmal versuchen, statt den Titel zu verlieren
+async function fetchPatient(url, opt, tries = 3) {
+  const r = await fetch(url, opt);
+  if (r.status !== 429 || tries <= 1) return r;
+  await new Promise(ok => setTimeout(ok, 1000 + Math.random() * 1500));
+  return fetchPatient(url, opt, tries - 1);
+}
 async function tmdb(path, params = {}) {
   const key = (settings.apiKey || '').trim();
   if (!key) { const e = new Error('Kein TMDB-Schlüssel eingetragen.'); e.code = 'nokey'; throw e; }
@@ -45,7 +52,7 @@ async function tmdb(path, params = {}) {
   if (!bearer) q.set('api_key', key);
   const url = `https://api.themoviedb.org/3${path}?${q}`;
   if (tmdbCache.has(url)) return tmdbCache.get(url);
-  const p = (window.TMDB_MOCK ? window.TMDB_MOCK(path, Object.fromEntries(q)) : fetch(url, { headers: bearer ? { Authorization: 'Bearer ' + key, Accept: 'application/json' } : { Accept: 'application/json' } }).then(async r => {
+  const p = (window.TMDB_MOCK ? window.TMDB_MOCK(path, Object.fromEntries(q)) : fetchPatient(url, { headers: bearer ? { Authorization: 'Bearer ' + key, Accept: 'application/json' } : { Accept: 'application/json' } }).then(async r => {
     if (r.status === 401) { const e = new Error('TMDB-Schlüssel ungültig.'); e.code = 'badkey'; throw e; }
     if (!r.ok) throw new Error('TMDB antwortet mit Fehler ' + r.status);
     return r.json();
@@ -143,12 +150,28 @@ function availability(p) {
   return { mine, otherStream: stream.filter(x => !mineKeys.has(SERVICE_OF[x.id]?.key)), rent: p.rent, buy: p.buy, link: p.link };
 }
 
-async function recommendationsFor(kind, id) { const r = await tmdb(`/${kind}/${id}/recommendations`); return r.results.map(m => slim(m, kind)); }
+async function recommendationsFor(kind, id, page = 1) { const r = await tmdb(`/${kind}/${id}/recommendations`, page > 1 ? { page } : {}); return r.results.map(m => slim(m, kind)); }
 async function discover(kind, params) {
   const without = blockedGenres(kind), yr = settings.years || {}, df = kind === 'tv' ? 'first_air_date' : 'primary_release_date';
   const years = { ...(yr.from ? { [df + '.gte']: `${yr.from}-01-01` } : {}), ...(yr.to ? { [df + '.lte']: `${yr.to}-12-31` } : {}) };
   const r = await tmdb(`/discover/${kind}`, { sort_by: 'popularity.desc', 'vote_count.gte': 150, include_adult: 'false', watch_region: settings.region, ...(without.length ? { without_genres: without.join(',') } : {}), ...years, ...params });
-  return r.results.map(m => slim(m, kind));
+  return Object.assign(r.results.map(m => slim(m, kind)), { pages: r.total_pages || 1 });
+}
+// Zufällige, in dieser Sitzung noch nicht geholte Seite – so kommen auch Titel jenseits der immer gleichen ersten 20 dran
+const discoverPages = new Map(); // Abfrage → { total, used }
+async function discoverRandom(kind, params, max = 20) {
+  const sig = kind + JSON.stringify(params);
+  const st = discoverPages.get(sig) || { total: 0, used: new Set() }; discoverPages.set(sig, st);
+  const pick = () => {
+    const n = Math.min(max, st.total || max), free = Array.from({ length: n }, (_, i) => i + 1).filter(p => !st.used.has(p));
+    if (!free.length) { st.used.clear(); return 1 + Math.floor(Math.random() * n); }
+    return free[Math.floor(Math.random() * free.length)];
+  };
+  let page = pick(), l = await discover(kind, { ...params, page });
+  const known = st.total; st.total = l.pages;
+  if (!known && page > l.pages) { page = pick(); l = await discover(kind, { ...params, page }); } // so viele Seiten gibt es gar nicht
+  st.used.add(page);
+  return l;
 }
 // Demnächst im deutschen Kino (2 Seiten)
 async function upcomingDE() { const r = await Promise.all([1, 2].map(page => tmdb('/movie/upcoming', { region: 'DE', page }).catch(() => ({ results: [] })))); return r.flatMap(x => x.results).map(m => ({ ...slim(m, 'movie'), date: m.release_date || '' })); }

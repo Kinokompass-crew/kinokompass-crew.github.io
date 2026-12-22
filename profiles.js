@@ -63,7 +63,7 @@ function switchProfile(id) {
   data = loadData(id);
   nfQueue = readQueue();
   recState = { sig: '', list: null, err: '', loading: null };
-  todaySeen.clear();
+  todaySeen.clear(); recShown.clear();
   updateAvatar(); applyTheme(); if (typeof updateBell === 'function') updateBell();
   syncNow(true);
 }

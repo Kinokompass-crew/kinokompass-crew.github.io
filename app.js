@@ -190,41 +190,50 @@ async function buildRecs() {
   const jobs = [];
   smartCandidates(add, jobs);
   const safe = p => p.catch(() => []);
-  const seeds = films.filter(f => f.note >= 7).sort((a, b) => b.note - a.note || b.ts - a.ts).slice(0, 10);
+  const take = (p, src) => jobs.push(safe(p).then(l => l.forEach(m => add(m, src))));
+  // Ausgangspunkte: jedes Mal andere deiner guten Titel (bessere Note = öfter dabei), nicht immer dieselben Top 10
+  const seeds = sampleBy(films.filter(f => f.note >= 7), 14, f => f.note - 6);
   const neg = films.filter(f => f.note <= 4).sort((a, b) => a.note - b.note).slice(0, 3);
-  for (const f of [...seeds, ...neg]) jobs.push(safe(recommendationsFor(f.kind || 'movie', f.id)).then(l => l.forEach(m => add(m, { key: f.key, title: f.title, note: f.note }))));
-  const topGenres = Object.entries(profile.genre).filter(([, v]) => v > 0.05).sort((a, b) => b[1] - a[1]).slice(0, 3).map(([g]) => +g);
+  for (const f of seeds) take(recommendationsFor(f.kind || 'movie', f.id, Math.random() < 0.35 ? 2 : 1), { key: f.key, title: f.title, note: f.note });
+  for (const f of neg) take(recommendationsFor(f.kind || 'movie', f.id), { key: f.key, title: f.title, note: f.note });
+  const topGenres = sampleBy(Object.entries(profile.genre).filter(([, v]) => v > 0.05).sort((a, b) => b[1] - a[1]).slice(0, 7), 4, x => x[1]).map(([g]) => +g);
   const tvGenres = [...new Set(topGenres.map(g => TV_GENRE_OF[g]).filter(Boolean))];
-  for (const g of topGenres) jobs.push(safe(discover('movie', { with_genres: g, sort_by: 'vote_average.desc', 'vote_count.gte': 1000 })).then(l => l.forEach(m => add(m))));
-  for (const g of tvGenres) jobs.push(safe(discover('tv', { with_genres: g, sort_by: 'vote_average.desc', 'vote_count.gte': 400 })).then(l => l.forEach(m => add(m))));
+  for (const g of topGenres) take(discoverRandom('movie', { with_genres: g, sort_by: 'vote_average.desc', 'vote_count.gte': 600 }));
+  for (const g of tvGenres) take(discoverRandom('tv', { with_genres: g, sort_by: 'vote_average.desc', 'vote_count.gte': 250 }));
   const ids = myServiceIds().join('|');
   if (ids) {
-    const svc = { with_watch_providers: ids, with_watch_monetization_types: 'flatrate|free|ads' };
-    // Vielfalt: jedes Mal andere Seiten und Sortierungen (sonst kommen immer dieselben 20 Titel)
-    const rp = () => 1 + Math.floor(Math.random() * 6);
-    for (const page of [1, rp(), rp()]) {
-      jobs.push(safe(discover('movie', { ...svc, page, ...(topGenres.length ? { with_genres: topGenres.join('|') } : {}) })).then(l => l.forEach(m => add(m))));
-      jobs.push(safe(discover('tv', { ...svc, page, ...(tvGenres.length ? { with_genres: tvGenres.join('|') } : {}) })).then(l => l.forEach(m => add(m))));
+    const mon = { with_watch_monetization_types: 'flatrate|free|ads' }, svc = { with_watch_providers: ids, ...mon };
+    for (const kind of ['movie', 'tv']) {
+      const tv = kind === 'tv', g = tv ? tvGenres : topGenres, date = tv ? 'first_air_date' : 'primary_release_date';
+      // Beliebtes in deinen Genres, quer durch den Katalog
+      for (let i = 0; i < 3; i++) take(discoverRandom(kind, { ...svc, ...(g.length ? { with_genres: g.join('|') } : {}) }, 25));
+      take(discoverRandom(kind, { ...svc, sort_by: 'vote_average.desc', 'vote_count.gte': tv ? 200 : 500 }, 25));
+      // Geheimtipps: gut bewertet, aber wenig bekannt
+      take(discoverRandom(kind, { ...svc, 'vote_average.gte': 6.8, 'vote_count.gte': 80, 'vote_count.lte': tv ? 600 : 1500 }, 25));
+      // Neues der letzten zwei Jahre
+      take(discoverRandom(kind, { ...svc, [date + '.gte']: yearAgo(2), 'vote_count.gte': 60 }, 10));
+      // jeder Dienst einzeln, damit nicht Netflix und Prime alles füllen
+      for (const s of SERVICES.filter(s => settings.myServices.includes(s.key))) take(discoverRandom(kind, { with_watch_providers: s.ids.join('|'), ...mon, 'vote_count.gte': 80 }, 15));
+      // zwei zufällige Länder
+      for (const land of sampleBy(['DE', 'GB', 'FR', 'ES', 'IT', 'KR', 'DK', 'SE', 'NO'], 2, () => 1)) take(discoverRandom(kind, { ...svc, with_origin_country: land, 'vote_count.gte': 60 }, 10));
     }
-    for (const sort of ['vote_average.desc', 'popularity.desc', 'primary_release_date.desc']) {
-      jobs.push(safe(discover('movie', { ...svc, page: rp(), sort_by: sort, 'vote_count.gte': sort === 'primary_release_date.desc' ? 200 : 800 })).then(l => l.forEach(m => add(m))));
-    }
-    jobs.push(safe(discover('tv', { ...svc, page: rp(), sort_by: 'vote_average.desc', 'vote_count.gte': 300 })).then(l => l.forEach(m => add(m))));
-    // ein zufälliges Jahrzehnt (im erlaubten Jahresbereich) – bringt auch ältere Perlen
+    // zwei zufällige Jahrzehnte (im erlaubten Jahresbereich) – bringt auch ältere Perlen
     const from = Math.max(1960, +(settings.years?.from || 1960)), to = Math.min(new Date().getFullYear(), +(settings.years?.to || 9999));
-    const dec = Math.floor((from + Math.random() * Math.max(1, to - from)) / 10) * 10;
-    jobs.push(safe(discover('movie', { ...svc, 'primary_release_date.gte': `${dec}-01-01`, 'primary_release_date.lte': `${dec + 9}-12-31`, sort_by: 'vote_average.desc', 'vote_count.gte': 500 })).then(l => l.forEach(m => add(m))));
+    for (let i = 0; i < 2; i++) {
+      const dec = Math.floor((from + Math.random() * Math.max(1, to - from)) / 10) * 10;
+      take(discoverRandom('movie', { ...svc, 'primary_release_date.gte': `${dec}-01-01`, 'primary_release_date.lte': `${dec + 9}-12-31`, sort_by: 'vote_average.desc', 'vote_count.gte': 300 }, 10));
+    }
   }
-  jobs.push(safe(trending('all', 1 + Math.floor(Math.random() * 2))).then(l => l.forEach(m => add(m))));
+  take(trending('all', 1 + Math.floor(Math.random() * 3)));
   await Promise.all(jobs);
-  return remember([...cands.values()].map(c => smartBonus({ ...c, ...scoreCandidate(c, profile, table) })).sort((a, b) => b.match - a.match).slice(0, 300));
+  return remember([...cands.values()].map(c => smartBonus({ ...c, ...scoreCandidate(c, profile, table) })).sort((a, b) => b.match - a.match));
 }
 function ensureRecs() {
   const sig = dataSig();
   if (recState.sig === sig && (recState.list || recState.loading)) return;
   recCount = 40;
   recState = {
-    sig, list: null, err: '', loading: buildRecs().then(l => { if (recState.sig === sig) { recState.list = l; recState.loading = null; recOrder = freshOrder(l); if (view === 'fuerdich') render(); } })
+    sig, list: null, err: '', loading: buildRecs().then(l => { if (recState.sig === sig) { recState.list = l; recState.loading = null; recOrder = varietyOrder(l, shownNow()); if (view === 'fuerdich') render(); } })
       .catch(e => { if (recState.sig === sig) { recState.err = e.message; recState.loading = null; if (view === 'fuerdich') render(); } })
   };
 }
@@ -259,15 +268,24 @@ function renderForYou(el) {
   if (recOrder) { const pos = new Map(recOrder.map((k, i) => [k, i])); list = [...list].sort((a, b) => (pos.get(a.key) ?? 1e9) - (pos.get(b.key) ?? 1e9)); }
   const show = l => {
     if (!l.length) { box.innerHTML = `<div class="empty">Keine passenden Vorschläge${settings.onlyMine ? ' bei deinen Diensten' : ''}.<br>${recFilter !== 'alle' ? 'Probier eine andere Kategorie' : 'Bewerte noch ein paar Titel'}${settings.onlyMine ? ' oder schalte „Nur meine Dienste“ aus' : ''}.</div>`; return; }
-    recVisible = l.slice(0, recCount).map(c => c.key); markShown(recVisible.slice(0, 12));
+    recVisible = l.slice(0, recCount).map(c => c.key);
     const ht = $('#heroTip'); if (ht && !ht.dataset.filled && recFilter === 'alle' && recKind === 'alle') { ht.dataset.filled = '1'; ht.innerHTML = heroTipHtml(l); fillAvail(ht); }
-    box.innerHTML = l.slice(0, recCount).map(recCard).join('') + (l.length > recCount ? `<button class="btn wide" data-act="more">Mehr anzeigen (${l.length - recCount} weitere)</button>` : '');
-    fillAvail(box);
+    box.innerHTML = l.slice(0, recCount).map(recCard).join('') + (l.length > recCount ? '<button class="btn wide" data-act="more">Mehr anzeigen</button>' : '');
+    fillAvail(box); watchShown(box);
   };
   if (settings.onlyMine) {
     box.innerHTML = skeleton(3);
-    const top = list; // ganze Liste prüfen (Verfügbarkeit ist zwischengespeichert)
-    Promise.all(top.map(c => getAvail(c.key))).then(avs => { if ($('#recs') === box) show(top.filter((c, i) => avs[i]?.mine.length)); });
+    // Der Reihe nach prüfen, bis genug für die Anzeige da ist (Verfügbarkeit ist zwischengespeichert)
+    (async () => {
+      const ok = [];
+      for (let i = 0; i < list.length && ok.length <= recCount; i += 24) {
+        const part = list.slice(i, i + 24), avs = await Promise.all(part.map(c => getAvail(c.key)));
+        if ($('#recs') !== box) return;
+        part.forEach((c, j) => { if (avs[j]) c.off = !avs[j].mine.length; }); // off = läuft nicht bei deinen Diensten
+        ok.push(...part.filter((c, j) => avs[j]?.mine.length));
+      }
+      show(ok);
+    })();
   } else show(list);
 }
 // Startseite: Leiste „Gerade in Deutschland angesagt“ (nur was bei deinen Diensten läuft)
@@ -279,44 +297,73 @@ function trendStrip() {
     if (seen.has(m.key) || data.films[m.key] || data.hidden[m.key] || !d.rows.some(r => r.hot.some(h => h.key === m.key))) continue;
     seen.add(m.key); items.push(m);
   }
+  mixStrip(items);
   return items.length ? `<div class="list-sec"><button class="list-head" data-go="trends"><span>🔥 Gerade angesagt – bei dir</span><span class="muted">alle ›</span></button><div class="hscroll">${items.slice(0, 15).map(m => miniPoster(m, { fire: true })).join('')}</div></div>` : '';
 }
 // Startseite: Lieblinge, die du „nochmal schauen“ würdest und länger als ein halbes Jahr her sind
 function rewatchStrip() {
   const cut = new Date(Date.now() - 182 * 864e5).toISOString().slice(0, 10);
-  const items = Object.values(data.films).filter(f => f.rewatch === 'ja' && (f.seen || '') < cut).sort((a, b) => b.note - a.note || (a.seen || '').localeCompare(b.seen || ''));
+  const items = Object.values(data.films).filter(f => f.rewatch === 'ja' && (f.seen || '') < cut);
+  mixStrip(items);
   return items.length ? `<div class="list-sec"><button class="list-head" data-list="rewatch"><span>🔁 Mal wieder schauen?</span><span class="muted">alle ›</span></button><div class="hscroll">${items.slice(0, 15).map(f => miniPoster(f, { dot: true })).join('')}</div></div>` : '';
 }
-// Neu mischen: bisher Gezeigtes nach hinten, der Rest zufällig – gute Treffer bleiben wahrscheinlicher
+// Die Leisten auf der Startseite zeigen nur 15 Titel → bei jedem Start und jedem „Neu mischen“ andere
+let stripMix = new Map();
+function mixStrip(items) {
+  const r = k => { if (!stripMix.has(k)) stripMix.set(k, Math.random()); return stripMix.get(k); };
+  return items.sort((a, b) => r(a.key) - r(b.key));
+}
+
+/* ─── Abwechslung: was du schon gesehen hast, macht Pause (Regeln: varietyOrder/isResting in logic.js) ─── */
 let recOrder = null, recCount = 40, recVisible = [];
-const recShown = new Set();
-// Zuletzt oben Gezeigtes (letzte 3 Tage) merken → beim nächsten Öffnen rutscht es nach hinten
+const recShown = new Set(); // seit dem Start schon in der Liste gewesen, auch wenn nicht bis dorthin gescrollt
 const shownKey = () => 'kino.shown.' + profiles.current;
 const readShown = () => { try { return JSON.parse(localStorage.getItem(shownKey())) || {}; } catch (_) { return {}; } };
+const shownNow = () => { const s = readShown(), t = Date.now(); recShown.forEach(k => { if (!isResting(s[k], t)) s[k] = { t, n: 1 }; }); return s; };
 function markShown(keys) {
   const s = readShown(), now = Date.now();
-  keys.forEach(k => { if (!s[k] || now - s[k] > 6 * 3600e3) s[k] = now; });
-  for (const k in s) if (now - s[k] > 3 * 864e5) delete s[k];
+  // höchstens einmal je halbem Tag zählen
+  keys.forEach(k => { if (now - shownAt(s[k]) > 12 * 3600e3) s[k] = { t: now, n: (s[k]?.n || (s[k] ? 1 : 0)) + 1 }; });
+  for (const k in s) if (now - shownAt(s[k]) > 180 * 864e5) delete s[k];
   try { localStorage.setItem(shownKey(), JSON.stringify(s)); } catch (_) { }
 }
-// Reihenfolge: gute Passung zählt, aber mit spürbarem Zufall; kürzlich Gezeigtes nach hinten
-function freshOrder(list, strong) {
-  const shown = readShown(), now = Date.now();
-  const score = c => {
-    const recent = shown[c.key] && now - shown[c.key] < 3 * 864e5 ? (strong ? 40 : 18) : 0;
-    return c.match - recent + (Math.random() - 0.5) * (strong ? 40 : 22);
-  };
-  return list.map(c => [c.key, score(c)]).sort((a, b) => b[1] - a[1]).map(x => x[0]);
+// Als „gezeigt“ zählt nur, was wirklich kurz auf dem Bildschirm war
+let shownObs = null;
+function watchShown(box) {
+  shownObs?.disconnect(); if (!('IntersectionObserver' in window)) return markShown(recVisible.slice(0, 12));
+  const timers = new Map();
+  const obs = shownObs = new IntersectionObserver(es => es.forEach(e => {
+    const k = e.target.dataset.open; clearTimeout(timers.get(k));
+    if (e.isIntersecting) timers.set(k, setTimeout(() => { if (e.target.isConnected && !pages.length) { markShown([k]); obs.unobserve(e.target); } }, 800));
+  }), { threshold: 0.6 });
+  box.querySelectorAll('.rec[data-open]').forEach(x => obs.observe(x));
 }
-function shuffleRecs() {
-  if (!recState.list) return;
-  recVisible.forEach(k => recShown.add(k)); markShown(recVisible);
-  let pool = recState.list.filter(c => !recShown.has(c.key));
-  if (pool.length < 20) { recShown.clear(); pool = recState.list; } // alles einmal gesehen → von vorn
-  const order = freshOrder(pool, true);
-  recOrder = [...order, ...recState.list.filter(c => !order.includes(c.key)).map(c => c.key)];
-  recCount = 40; vib(); render(); window.scrollTo({ top: 0, behavior: 'smooth' });
-  if (recShown.size > recState.list.length * 0.6) { recState.sig = ''; ensureRecs(); } // Nachschub laden
+// Wie viele gute, noch nicht gezeigte Titel sind übrig?
+const unseenRecs = () => { const s = shownNow(); return (recState.list || []).filter(c => c.match >= 58 && !(settings.onlyMine && c.off) && !isResting(s[c.key]) && (recKind === 'alle' || c.kind === recKind) && (recFilter === 'alle' || fitsDim(c.est, recFilter))).length; };
+// Nachschub im Hintergrund: weitere Titel suchen und hinten anfügen – was gerade zu sehen ist, bleibt stehen
+let growing = null;
+function growRecs() {
+  const st = recState; if (!st.list) return Promise.resolve();
+  if (growing?.st === st) return growing.p;
+  const p = buildRecs().then(l => {
+    if (recState !== st) return;
+    const have = new Set(st.list.map(c => c.key));
+    st.list = [...st.list, ...l.filter(c => !have.has(c.key) && !data.films[c.key] && !data.hidden[c.key] && !data.watch[c.key])];
+    const vis = new Set(recVisible);
+    recOrder = [...recVisible, ...varietyOrder(st.list.filter(c => !vis.has(c.key)), shownNow())];
+    if (view === 'fuerdich' && !pages.length && recVisible.length < recCount) render();
+  }).catch(() => { }).finally(() => { if (growing?.st === st) growing = null; });
+  growing = { st, p }; return p;
+}
+// Neu mischen = andere Titel, nicht dieselben in anderer Reihenfolge
+async function shuffleRecs() {
+  const st = recState; if (!st.list) return;
+  vib(); recVisible.forEach(k => recShown.add(k));
+  if (unseenRecs() < 60) { const b = $('#recs'); if (b) b.innerHTML = skeleton(4); await growRecs(); if (recState !== st) return; }
+  recOrder = varietyOrder(st.list, shownNow());
+  recCount = 40; stripMix = new Map();
+  if (view === 'fuerdich' && !pages.length) { render(); window.scrollTo({ top: 0, behavior: 'smooth' }); }
+  if (unseenRecs() < 250) growRecs(); // schon für das nächste Mal
 }
 function recCard(c) {
   const showMatch = Object.keys(data.films).length >= 3;
@@ -800,7 +847,7 @@ document.addEventListener('click', async e => {
     case 'trailer': return openTrailer(key);
     case 'play': return openService(key, t.dataset.svcKey);
     case 'shuffle': return shuffleRecs();
-    case 'more': recCount += 20; return render();
+    case 'more': recCount += 20; if (unseenRecs() < 60) growRecs(); return render();
     case 'retry': recState.sig = ''; trendState.sig = ''; tmdbCache.clear(); availCache.clear(); if (view === 'suche') return runSearch(); return render();
     case 'savekey': { const v = $('#keyIn')?.value || ''; if (v.trim() && await testAndSaveKey(v)) render(); return; }
     case 'setkey': { const v = $('#setKey')?.value || ''; if (v.trim() && await testAndSaveKey(v)) { renderSettings(page); render(); } return; }

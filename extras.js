@@ -39,6 +39,14 @@ function initTabSwipe() {
 /* ════════════ Was schauen wir heute? ════════════ */
 const todayOpts = { kind: 'alle', moods: [], time: 'egal', with: [], rewatch: false };
 const todaySeen = new Set();
+// Vorgeschlagenes der letzten 30 Tage (je Profil) kommt nicht gleich wieder
+const todayKey = () => 'kino.today.' + profiles.current;
+const readToday = () => { try { return JSON.parse(localStorage.getItem(todayKey())) || {}; } catch (_) { return {}; } };
+function markToday(key) {
+  const s = readToday(); s[key] = Date.now();
+  for (const k in s) if (Date.now() - s[k] > 30 * 864e5) delete s[k];
+  try { localStorage.setItem(todayKey(), JSON.stringify(s)); } catch (_) { }
+}
 function forYouTop() {
   if (!settings.apiKey) return '';
   return `${importQueueCard()}<button class="today-btn" data-xact="today"><span class="today-dice">🎲</span><span><b>Was schauen wir heute?</b><span class="small">Ein passender Vorschlag – bei deinen Diensten</span></span></button>${watchingRow(true)}`;
@@ -82,7 +90,9 @@ async function pickToday(p) {
     const all = [c.match, ...mates.map(m => scoreCandidate(c, m.prof, m.table).match)];
     const together = all.length / all.reduce((a, x) => a + 1 / Math.max(1, x), 0); // harmonisches Mittel: passt allen, nicht nur einem
     return { c: mates.length ? { ...c, together: Math.round(together), each: all } : c, w: (mates.length ? together : c.match) + o.moods.reduce((a, m) => a + c.est[m] * 5, 0) };
-  }).sort((a, b) => b.w - a.w).slice(0, 30);
+  }).sort((a, b) => b.w - a.w);
+  const recent = readToday(), neu = list.filter(x => !recent[x.c.key]);
+  list = [...neu.slice(0, 90), ...(neu.length < 30 ? list.filter(x => recent[x.c.key]) : [])];
   // Zufällig, aber gute Treffer häufiger (gewichtete Zufallsreihenfolge)
   list = list.map(x => ({ c: x.c, r: Math.pow(Math.random(), 1 / Math.pow(Math.max(1, x.w), 2)) })).sort((a, b) => b.r - a.r).map(x => x.c);
   for (const c of list) {
@@ -92,7 +102,7 @@ async function pickToday(p) {
     try { d = await details(c.kind, c.id); } catch (_) { continue; }
     const maxMin = o.time === 'bett' ? minutesToBed() : +o.time;
     if (c.kind === 'movie' && o.time !== 'egal' && (!d.runtime || d.runtime > maxMin)) continue;
-    todaySeen.add(c.key); known.set(c.key, { ...c, ...d });
+    todaySeen.add(c.key); markToday(c.key); known.set(c.key, { ...c, ...d });
     availCache.set(c.key, Promise.resolve(availability(d.providers)));
     if (!pages.includes(p)) return;
     renderToday(p, todayCard({ ...c, ...d }, availability(d.providers), mates));

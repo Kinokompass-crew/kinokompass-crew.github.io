@@ -178,6 +178,48 @@ function scoreCandidate(cand, profile, table) {
   return { match, reasons: reasons.slice(0, 2), est };
 }
 
+/* ─── Abwechslung in den Vorschlägen ───
+   shown[key] = { t: zuletzt gezeigt, n: an wie vielen Tagen gezeigt }. Was du gesehen und nicht angetippt hast, macht
+   Pause: 14 Tage, beim zweiten Mal 28 … höchstens 90. (Alte Stände: nur eine Zahl = Zeitstempel.) */
+const shownAt = e => typeof e === 'number' ? e : e?.t || 0;
+function isResting(e, now = Date.now()) {
+  return !!e && now - shownAt(e) < Math.min(90, 14 * (e.n || 1)) * 864e5;
+}
+// Zufällige Auswahl von n Einträgen, höheres Gewicht = wahrscheinlicher
+function sampleBy(list, n, weight, rnd = Math.random) {
+  return list.map(x => [x, Math.pow(rnd(), 1 / Math.max(0.01, weight(x)))]).sort((a, b) => b[1] - a[1]).slice(0, n).map(x => x[0]);
+}
+// Wie ähnlich ist ein Titel einem anderen? (gleicher Anlass, gleiche Genres, gleiche Zeit)
+function alikeness(a, b) {
+  let s = 0;
+  if ((a.sources || []).some(x => (b.sources || []).some(y => y.key === x.key))) s += 12;
+  if ((a.tags || []).some(x => (b.tags || []).some(y => y.name === x.name))) s += 10;
+  const ga = a.genres || [], gb = b.genres || [], both = ga.filter(g => gb.includes(g)).length;
+  if (both) s += 9 * both / (ga.length + gb.length - both);
+  if (a.year && b.year && a.year.slice(0, 3) === b.year.slice(0, 3)) s += 2;
+  return s;
+}
+/* Reihenfolge der Vorschläge: 1. Neues, das passt · 2. schon Gezeigtes (am längsten her zuerst) · 3. Neues, das kaum passt.
+   Innerhalb davon Passung + Zufall, und ein Titel wird zurückgestellt, wenn er den letzten fünf stark ähnelt. */
+function varietyOrder(list, shown = {}, now = Date.now(), rnd = Math.random) {
+  const ms = list.map(c => c.match).sort((a, b) => a - b), floor = Math.min(50, ms[ms.length >> 1] || 0);
+  const rest = list.filter(c => isResting(shown[c.key], now)).sort((a, b) => shownAt(shown[a.key]) - shownAt(shown[b.key]));
+  const fresh = list.filter(c => !isResting(shown[c.key], now));
+  const base = new Map(fresh.map(c => [c, c.match + (rnd() - 0.5) * 34]));
+  const byBase = l => l.sort((a, b) => base.get(b) - base.get(a));
+  const left = byBase(fresh.filter(c => c.match >= floor)), out = [];
+  while (left.length && out.length < 160) {
+    let bi = 0, bs = -Infinity; const last = out.slice(-5);
+    for (let i = 0; i < left.length; i++) {
+      if (base.get(left[i]) <= bs) break; // sortiert → besser wird es nicht mehr
+      const v = base.get(left[i]) - last.reduce((a, x) => a + alikeness(left[i], x), 0);
+      if (v > bs) { bs = v; bi = i; }
+    }
+    out.push(left.splice(bi, 1)[0]);
+  }
+  return [...out, ...left, ...rest, ...byBase(fresh.filter(c => c.match < floor))].map(c => c.key);
+}
+
 /* ─── Listen nach Unterkategorien ───
    Eigene Filme: Kategorie gilt ab Wert 3 („ziemlich“). Sortiert nach Note. */
 function categoryLists(films) {
@@ -414,6 +456,6 @@ function mergeData(a, b) {
   return out;
 }
 
-const KinoLogic = { DIMS, DIM_KEYS, REWATCH, LEVELS, FEELINGS, GENRES, GENRE_PRIOR, TV_GENRE_MAP, TV_GENRE_OF, normGenres, keyOf, KIND_LABEL, migrateData, advanceEpisode, episodesLeft, parseCsv, nfDate, parseNetflix, groupNetflix, yearStats, featureProfile, recencyWeight, primaryCategory, uniqueCategoryLists, findDuplicates, dupNorm, genreDimTable, estimateDims, suggestDims, tasteProfile, scoreCandidate, categoryLists, fitsDim, mergeData, clamp };
+const KinoLogic = { DIMS, DIM_KEYS, REWATCH, LEVELS, FEELINGS, GENRES, GENRE_PRIOR, TV_GENRE_MAP, TV_GENRE_OF, normGenres, keyOf, KIND_LABEL, migrateData, advanceEpisode, episodesLeft, parseCsv, nfDate, parseNetflix, groupNetflix, yearStats, featureProfile, recencyWeight, primaryCategory, uniqueCategoryLists, findDuplicates, dupNorm, genreDimTable, estimateDims, suggestDims, tasteProfile, scoreCandidate, shownAt, isResting, sampleBy, varietyOrder, categoryLists, fitsDim, mergeData, clamp };
 if (typeof module !== 'undefined') module.exports = KinoLogic;
 else Object.assign(globalThis, KinoLogic);

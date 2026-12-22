@@ -68,16 +68,17 @@ function ensureFeatures(budget = 4000) {
 // Zusätzliche Kandidaten über Lieblingsthemen und -personen
 function smartCandidates(add, jobs) {
   const fp = featureProfile(data.films, feats);
-  const kws = fp.kw.filter(x => x.w > 0.12 && !(String(x.name).toLowerCase() in KW_TONE)).slice(0, 4), ppl = fp.people.filter(x => x.w > 0.12).slice(0, 4);
+  // Jedes Mal andere aus deinen Top 14 – nicht immer dieselben vier
+  const kws = sampleBy(fp.kw.filter(x => x.w > 0.08 && !(String(x.name).toLowerCase() in KW_TONE)).slice(0, 14), 5, x => x.w), ppl = sampleBy(fp.people.filter(x => x.w > 0.08).slice(0, 14), 5, x => x.w);
   const safe = p => p.catch(() => []);
   for (const k of kws) {
     const tag = { t: 'kw', name: kwName(k.name), w: k.w };
-    jobs.push(safe(discover('movie', { with_keywords: k.id, sort_by: 'vote_average.desc', 'vote_count.gte': 300 })).then(l => l.forEach(m => add(m, null, tag))));
-    jobs.push(safe(discover('tv', { with_keywords: k.id, sort_by: 'vote_average.desc', 'vote_count.gte': 100 })).then(l => l.forEach(m => add(m, null, tag))));
+    jobs.push(safe(discoverRandom('movie', { with_keywords: k.id, sort_by: 'vote_average.desc', 'vote_count.gte': 300 })).then(l => l.forEach(m => add(m, null, tag))));
+    jobs.push(safe(discoverRandom('tv', { with_keywords: k.id, sort_by: 'vote_average.desc', 'vote_count.gte': 100 })).then(l => l.forEach(m => add(m, null, tag))));
   }
   for (const p of ppl) {
     const tag = { t: 'p', name: p.name, w: p.w };
-    jobs.push(safe(discover('movie', { with_people: p.id, 'vote_count.gte': 100 })).then(l => l.forEach(m => add(m, null, tag))));
+    jobs.push(safe(discoverRandom('movie', { with_people: p.id, 'vote_count.gte': 100 })).then(l => l.forEach(m => add(m, null, tag))));
   }
   return fp;
 }

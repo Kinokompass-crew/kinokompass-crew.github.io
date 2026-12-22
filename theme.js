@@ -85,10 +85,17 @@ function flipInto(p) {
 
 /* ─── Großer „Tipp des Tages“ oben auf der Startseite ─── */
 function heroTipHtml(list) {
-  const today = new Date().toISOString().slice(0, 10);
-  const pool = [...list].sort((a, b) => b.match - a.match).filter(c => c.backdrop).slice(0, 12); if (!pool.length) return ''; // nach Passung, nicht nach Mischung → bleibt den ganzen Tag gleich
-  let h = 0; for (const ch of today + profiles.current) h = (h * 31 + ch.charCodeAt(0)) | 0;
-  const c = pool[Math.abs(h) % pool.length];
+  // Einmal am Tag wählen und merken; was in den letzten 60 Tagen Tipp war, kommt nicht wieder
+  const today = new Date().toISOString().slice(0, 10), store = 'kino.tip.' + profiles.current;
+  let st = {}; try { st = JSON.parse(localStorage.getItem(store)) || {}; } catch (_) { }
+  let c = st.day === today && st.c && !data.films[st.c.key] && !data.hidden[st.c.key] && !isBlocked(st.c) ? st.c : null;
+  if (!c) {
+    const past = st.past || {}; for (const k in past) if (Date.now() - past[k] > 60 * 864e5) delete past[k];
+    c = [...list].filter(x => x.backdrop && !past[x.key]).sort((a, b) => b.match - a.match)[0]; if (!c) return '';
+    past[c.key] = Date.now();
+    try { localStorage.setItem(store, JSON.stringify({ day: today, c, past })); } catch (_) { }
+  }
+  remember([c]);
   return `<div class="hero-tip" data-open="${c.key}">
     <img class="hero-tip-bg" src="${poster(c.backdrop, 'w1280')}" alt="">
     <div class="hero-tip-fade"></div>
