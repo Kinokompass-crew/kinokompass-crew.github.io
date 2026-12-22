@@ -124,12 +124,24 @@ function recencyWeight(f, now = Date.now()) {
   const years = Math.max(0, (now - (isNaN(t) ? now : t)) / (365.25 * 864e5));
   return Math.max(0.25, Math.pow(0.5, years / 2));
 }
-function tasteProfile(films, now = Date.now()) {
+/* votes = Wischen und „Warum nicht?“: { v: 1 | -1 | 0, why, genres, year }. Zählt schwächer als Noten: höchstens halb so viel
+   wie die Bewertungen im selben Genre (+2). Gemessen am eigenen Schnitt – wer meist nach links wischt, mag nicht alles nicht. */
+function voteGenres(votes, gW, gSum) {
+  const l = Object.values(votes || {}).filter(x => x.v && x.why !== 'alt');
+  const rate = (l.filter(x => x.v > 0).length + 2) / (l.length + 4), vS = {}, vW = {};
+  for (const x of l) {
+    const strong = x.why === 'genre', w = strong ? 0.9 : 0.35, d = strong ? -3 : ((x.v > 0 ? 1 : 0) - rate) * 3.5;
+    for (const g of x.genres || []) { vS[g] = (vS[g] || 0) + w * d; vW[g] = (vW[g] || 0) + w; }
+  }
+  for (const g in vS) { const k = Math.min(1, ((gW[g] || 0) * 0.5 + 2) / vW[g]); gSum[g] = (gSum[g] || 0) + vS[g] * k; gW[g] = (gW[g] || 0) + vW[g] * k; }
+}
+function tasteProfile(films, now = Date.now(), votes = null) {
   const list = Object.values(films || {}).filter(f => f.note);
   const ws = list.map(f => recencyWeight(f, now)), wSum = ws.reduce((a, b) => a + b, 0);
   const avg = list.length ? list.reduce((s, f, i) => s + f.note * ws[i], 0) / wSum : 6.5;
   const gSum = {}, gW = {}, gCnt = {};
   list.forEach((f, i) => { for (const g of f.genres || []) { gSum[g] = (gSum[g] || 0) + ws[i] * (f.note - avg); gW[g] = (gW[g] || 0) + ws[i]; gCnt[g] = (gCnt[g] || 0) + 1; } });
+  voteGenres(votes, gW, gSum);
   const genre = {};
   for (const g in gSum) genre[g] = clamp(gSum[g] / (gW[g] + 1) / 2.5, -1, 1); // +1 im Nenner dämpft Einzelfilme
   const dim = {};
@@ -141,7 +153,11 @@ function tasteProfile(films, now = Date.now()) {
     for (const [f, w] of withDims) { const v = f.dims[k] || 0; num += w * v * (f.note - avg); den += w * v; }
     dim[k] = den ? clamp(num / (den + 2) / 2, -1, 1) : 0;
   }
-  return { genre, dim, avg, count: list.length, genreCount: gCnt };
+  // Jahre, die dir „zu alt“ waren – und solche, die trotzdem gut ankamen (Gegengewicht)
+  const vs = Object.values(votes || {});
+  const old = vs.filter(x => x.why === 'alt' && +x.year).map(x => +x.year);
+  const oldOk = old.length ? [...vs.filter(x => x.v > 0), ...list.filter(f => f.note >= 8)].map(x => +x.year).filter(Boolean) : [];
+  return { genre, dim, avg, count: list.length, genreCount: gCnt, old, oldOk };
 }
 
 /* ─── Punkte für einen Kandidaten (0–100 „passt zu dir“) ───
@@ -166,7 +182,7 @@ function scoreCandidate(cand, profile, table) {
   if (topDim && topVal > 0.12) reasons.push(`${DIMS.find(d => d.key === topDim).label.toLowerCase()} – das magst du`);
   // 3. Empfohlen auf Basis von Filmen, die du gut fandest
   const src = (cand.sources || []).filter(x => x.note >= 7).sort((a, b) => b.note - a.note);
-  if (src.length) { s += Math.min(1.2, src.reduce((a, x) => a + (x.note - 6) * 0.18, 0)); reasons.unshift(`weil du „${src[0].title}“ mit ${src[0].note} bewertet hast`); }
+  if (src.length) { s += Math.min(1.2, src.reduce((a, x) => a + (x.note - 6) * 0.18, 0)); reasons.unshift(src[0].liked ? `weil dich „${src[0].title}“ interessiert` : `weil du „${src[0].title}“ mit ${src[0].note} bewertet hast`); }
   const bad = (cand.sources || []).filter(x => x.note && x.note <= 4).length;
   s -= bad * 0.4;
   // 4. Allgemeine Qualität: TMDB-Schnitt, abgesichert durch die Zahl der Stimmen
@@ -174,6 +190,9 @@ function scoreCandidate(cand, profile, table) {
   const q = (votes * vote + 300 * 6.3) / (votes + 300); // Bayes-Mittel: wenige Stimmen → Richtung 6,3
   s += (q - 6.3) * 0.9;
   if (q >= 7.6) reasons.push('allgemein sehr gut bewertet');
+  // 5. „Zu alt“: Abzug für alles, was so alt oder älter ist
+  const y = +cand.year;
+  if (y && profile.old?.length) s -= clamp(profile.old.filter(o => o >= y).length * 0.35 - profile.oldOk.filter(o => o <= y).length * 0.2, 0, 1.6);
   const match = Math.round(clamp(50 + 48 * Math.tanh(s / 3.5), 1, 99)); // weich begrenzt: Spitzenwerte bleiben unterscheidbar
   return { match, reasons: reasons.slice(0, 2), est };
 }
@@ -201,11 +220,15 @@ function alikeness(a, b) {
 }
 /* Reihenfolge der Vorschläge: 1. Neues, das passt · 2. schon Gezeigtes (am längsten her zuerst) · 3. Neues, das kaum passt.
    Innerhalb davon Passung + Zufall, und ein Titel wird zurückgestellt, wenn er den letzten fünf stark ähnelt. */
-function varietyOrder(list, shown = {}, now = Date.now(), rnd = Math.random) {
-  const ms = list.map(c => c.match).sort((a, b) => a - b), floor = Math.min(50, ms[ms.length >> 1] || 0);
+// Regler „Sicher ↔ Überrasch mich“ (0–4): fit = Gewicht der Passung, noise = Zufall in Prozentpunkten, floor = ab welcher Passung etwas vorne stehen darf
+const SURPRISE = [{ fit: 1.5, noise: 8, floor: 62 }, { fit: 1.2, noise: 22, floor: 56 }, { fit: 1, noise: 34, floor: 50 }, { fit: 0.6, noise: 50, floor: 38 }, { fit: 0.2, noise: 70, floor: 22 }];
+// opt.trend = Titel, die gerade im Trend sind: leicht zurückgestellt, dafür gibt es den Trends-Tab
+function varietyOrder(list, shown = {}, now = Date.now(), rnd = Math.random, opt = {}) {
+  const lv = SURPRISE[opt.surprise ?? 2] || SURPRISE[2];
+  const ms = list.map(c => c.match).sort((a, b) => a - b), floor = Math.min(lv.floor, ms[ms.length >> 1] || 0);
   const rest = list.filter(c => isResting(shown[c.key], now)).sort((a, b) => shownAt(shown[a.key]) - shownAt(shown[b.key]));
   const fresh = list.filter(c => !isResting(shown[c.key], now));
-  const base = new Map(fresh.map(c => [c, c.match + (rnd() - 0.5) * 34]));
+  const base = new Map(fresh.map(c => [c, c.match * lv.fit + (rnd() - 0.5) * lv.noise - (opt.trend?.has(c.key) ? 14 : 0)]));
   const byBase = l => l.sort((a, b) => base.get(b) - base.get(a));
   const left = byBase(fresh.filter(c => c.match >= floor)), out = [];
   while (left.length && out.length < 160) {
@@ -437,8 +460,8 @@ function migrateData(d) {
    Je Film/Merklisten-Eintrag gewinnt der neuere Zeitstempel; Löschungen über tomb{"films:m123": ts}. */
 function mergeData(a, b) {
   a = migrateData(a) || {}; b = migrateData(b) || {};
-  const out = { v: 1, films: {}, watch: {}, progress: {}, hidden: {}, tomb: {} };
-  for (const part of ['films', 'watch', 'progress', 'tomb']) {
+  const out = { v: 1, films: {}, watch: {}, progress: {}, hidden: {}, votes: {}, tomb: {} };
+  for (const part of ['films', 'watch', 'progress', 'votes', 'tomb', 'hidden']) {
     const all = { ...(a[part] || {}) };
     for (const [id, x] of Object.entries(b[part] || {})) {
       const y = all[id];
@@ -447,15 +470,15 @@ function mergeData(a, b) {
     }
     out[part] = all;
   }
-  out.hidden = { ...(a.hidden || {}), ...(b.hidden || {}) };
   // Löschmarken anwenden: Eintrag weg, wenn er älter als die Löschung ist
   for (const [key, ts] of Object.entries(out.tomb)) {
     const [part, id] = key.split(':');
-    if (out[part]?.[id] && (out[part][id].ts || 0) <= ts) delete out[part][id];
+    const x = out[part]?.[id];
+    if (x && (typeof x === 'number' ? x : x.ts || 0) <= ts) delete out[part][id];
   }
   return out;
 }
 
-const KinoLogic = { DIMS, DIM_KEYS, REWATCH, LEVELS, FEELINGS, GENRES, GENRE_PRIOR, TV_GENRE_MAP, TV_GENRE_OF, normGenres, keyOf, KIND_LABEL, migrateData, advanceEpisode, episodesLeft, parseCsv, nfDate, parseNetflix, groupNetflix, yearStats, featureProfile, recencyWeight, primaryCategory, uniqueCategoryLists, findDuplicates, dupNorm, genreDimTable, estimateDims, suggestDims, tasteProfile, scoreCandidate, shownAt, isResting, sampleBy, varietyOrder, categoryLists, fitsDim, mergeData, clamp };
+const KinoLogic = { DIMS, DIM_KEYS, REWATCH, LEVELS, FEELINGS, GENRES, GENRE_PRIOR, TV_GENRE_MAP, TV_GENRE_OF, normGenres, keyOf, KIND_LABEL, migrateData, advanceEpisode, episodesLeft, parseCsv, nfDate, parseNetflix, groupNetflix, yearStats, featureProfile, recencyWeight, primaryCategory, uniqueCategoryLists, findDuplicates, dupNorm, genreDimTable, estimateDims, suggestDims, tasteProfile, scoreCandidate, shownAt, isResting, sampleBy, varietyOrder, SURPRISE, categoryLists, fitsDim, mergeData, clamp };
 if (typeof module !== 'undefined') module.exports = KinoLogic;
 else Object.assign(globalThis, KinoLogic);

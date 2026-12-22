@@ -15,7 +15,7 @@ async function openPerson(id) {
       .map(c => ({ ...slim(c, c.media_type), role: c.character || (c.job === 'Director' ? 'Regie' : c.job === 'Writer' ? 'Drehbuch' : c.job || '') }))
       .filter(c => { if (seen.has(c.key)) return false; seen.set(c.key, 1); return !(c.kind === 'tv' && /talk|show|award|oscar|golden globe/i.test(c.title)) && (c.votes >= 20 || data.films[c.key]); });
     remember(credits);
-    const profile = tasteProfile(data.films), table = genreDimTable(data.films);
+    const { profile, table } = myTaste();
     p.data = { m, credits: credits.map(c => ({ ...c, ...scoreCandidate(c, profile, table) })) };
     p.title.textContent = m.name;
     renderPerson(p);
@@ -50,7 +50,7 @@ async function openChain(key, trail = []) {
   try {
     const { kind, id } = parseKey(key);
     const recs = remember((await recommendationsFor(kind, id)).filter(m => !isBlocked(m)));
-    const profile = tasteProfile(data.films), table = genreDimTable(data.films);
+    const { profile, table } = myTaste();
     const list = recs.map(m => ({ ...m, ...scoreCandidate(m, profile, table) })).sort((a, b) => (!!data.films[a.key]) - (!!data.films[b.key]) || b.match - a.match);
     const path = [...trail, { key, title: start?.title || '' }];
     p.body.innerHTML = `<div class="chain">

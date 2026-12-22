@@ -49,7 +49,7 @@ function markToday(key) {
 }
 function forYouTop() {
   if (!settings.apiKey) return '';
-  return `${importQueueCard()}<button class="today-btn" data-xact="today"><span class="today-dice">🎲</span><span><b>Was schauen wir heute?</b><span class="small">Ein passender Vorschlag – bei deinen Diensten</span></span></button>${watchingRow(true)}`;
+  return `${importQueueCard()}<button class="today-btn" data-xact="today"><span class="today-dice">🎲</span><span><b>Was schauen wir heute?</b><span class="small">Ein passender Vorschlag – bei deinen Diensten</span></span></button><button class="today-btn" data-sw="open"><span class="today-dice">👆</span><span><b>Wisch-Modus</b><span class="small">Wisch dich durch – so lernt die App deinen Geschmack</span></span></button>${watchingRow(true)}`;
 }
 function openToday() { const p = openPage('Was schauen wir heute?'); p.today = true; renderToday(p); }
 function renderToday(p, resultHtml) {

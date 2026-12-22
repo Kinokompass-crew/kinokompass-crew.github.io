@@ -35,7 +35,7 @@ async function loadCalendar() {
   });
   // Demnächst im Kino, das zu dir passt
   try {
-    const profile = tasteProfile(data.films), table = genreDimTable(data.films);
+    const { profile, table } = myTaste();
     const up = remember((await upcomingDE()).filter(m => !isBlocked(m) && !data.films[m.key] && !data.hidden[m.key] && !data.watch[m.key]));
     for (const m of up) {
       const sc = scoreCandidate(m, profile, table);

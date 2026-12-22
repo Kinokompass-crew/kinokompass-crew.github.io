@@ -169,7 +169,7 @@ async function openQuick(key) {
     if (q === 'trailer') return openTrailer(key);
     if (q === 'chain') return openChain(key);
     if (q === 'recommend') return openRecommend(key);
-    if (q === 'hide') { data.hidden[key] = stamp(); save(); dropRec(key); toast('Ausgeblendet'); return refresh(); }
+    if (q === 'hide') return hideRec(key);
   };
 }
 

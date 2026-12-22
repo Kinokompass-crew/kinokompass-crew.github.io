@@ -17,8 +17,8 @@ const curProfile = () => profiles.list.find(p => p.id === profiles.current && !p
 if (!curProfile() || curProfile().id !== profiles.current) profiles.current = (curProfile() || { id: 'p1' }).id;
 const dataKey = (id = profiles.current) => id === 'p1' ? 'kino.v1' : 'kino.v1.' + id;
 function saveProfiles() { try { localStorage.setItem(PROF_KEY, JSON.stringify(profiles)); } catch (_) { } }
-const EMPTY = () => ({ v: 1, films: {}, watch: {}, progress: {}, hidden: {}, tomb: {} });
-function loadData(id) { const d = migrateData(load(dataKey(id), EMPTY())); if (!d.progress) d.progress = {}; return d; }
+const EMPTY = () => ({ v: 1, films: {}, watch: {}, progress: {}, hidden: {}, votes: {}, tomb: {} });
+function loadData(id) { const d = migrateData(load(dataKey(id), EMPTY())); if (!d.progress) d.progress = {}; if (!d.votes) d.votes = {}; return d; }
 const settings = load(SET_KEY, { apiKey: '', region: 'DE', onlyMine: true });
 if (!Array.isArray(settings.myServices)) { settings.myServices = [...DEFAULT_SERVICES]; settings.onlyMine = true; delete settings.myProviders; }
 if (!Array.isArray(settings.block)) settings.block = ['anime', '16']; // Nutzerwunsch: keine Anime, keine Animationsfilme
@@ -27,7 +27,7 @@ function saveSettings() { try { localStorage.setItem(SET_KEY, JSON.stringify(set
 function save() { try { localStorage.setItem(dataKey(), JSON.stringify(data)); } catch (_) { } syncAfterChange(); if (typeof friendsSyncSoon === 'function') friendsSyncSoon(); }
 saveSettings(); saveProfiles(); try { localStorage.setItem(dataKey(), JSON.stringify(data)); } catch (_) { }
 function replaceData(d) {
-  const next = { v: 1, films: {}, watch: {}, progress: {}, hidden: {}, tomb: {}, ...migrateData(d) };
+  const next = { v: 1, films: {}, watch: {}, progress: {}, hidden: {}, votes: {}, tomb: {}, ...migrateData(d) };
   if (JSON.stringify(next) === JSON.stringify(data)) return; // nichts Neues → Ansicht nicht stören
   data = next; try { localStorage.setItem(dataKey(), JSON.stringify(data)); } catch (_) { }
   if (!pages.length && view !== 'suche') render();
@@ -176,12 +176,18 @@ const trendKeys = new Set(); // was diese Woche im Trend ist (für das 🔥-Abze
 function dataSig() {
   return [Object.values(data.films).map(f => f.key + ':' + f.ts).join(','), Object.keys(data.hidden).length, Object.keys(data.watch).join(','), settings.region, settings.myServices.join('|'), (settings.block || []).join(','), JSON.stringify(settings.years || {})].join('#');
 }
+// Mein Geschmack aus Noten, Wischen und „Warum nicht?“
+const myTaste = () => ({ profile: tasteProfile(data.films, Date.now(), data.votes), table: genreDimTable(data.films) });
+// Nicht vorschlagen: bewertet, gemerkt, ausgeblendet oder „gerade keine Lust“ (60 Tage Pause)
+const skipRec = key => !!(data.films[key] || data.hidden[key] || data.watch[key] || (data.votes[key]?.why === 'spaeter' && Date.now() - data.votes[key].ts < 60 * 864e5));
+const surprise = () => settings.surprise ?? 2;
+const orderRecs = l => varietyOrder(l, shownNow(), Date.now(), Math.random, { surprise: surprise(), trend: trendKeys });
 async function buildRecs() {
   const films = Object.values(data.films);
-  const profile = tasteProfile(data.films), table = genreDimTable(data.films);
+  const { profile, table } = myTaste();
   const cands = new Map();
   const add = (m, src, tag) => {
-    if (data.films[m.key] || data.hidden[m.key] || data.watch[m.key] || isBlocked(m)) return;
+    if (skipRec(m.key) || isBlocked(m)) return;
     let c = cands.get(m.key); if (!c) { c = { ...m, sources: [], tags: [] }; cands.set(m.key, c); }
     if (src && !c.sources.some(x => x.key === src.key)) c.sources.push(src);
     if (tag && !c.tags.some(x => x.name === tag.name)) c.tags.push(tag);
@@ -195,6 +201,9 @@ async function buildRecs() {
   const seeds = sampleBy(films.filter(f => f.note >= 7), 14, f => f.note - 6);
   const neg = films.filter(f => f.note <= 4).sort((a, b) => a.note - b.note).slice(0, 3);
   for (const f of seeds) take(recommendationsFor(f.kind || 'movie', f.id, Math.random() < 0.35 ? 2 : 1), { key: f.key, title: f.title, note: f.note });
+  // … und Titel, die dich interessieren (Merkliste, nach rechts gewischt)
+  const liked = [...new Map([...Object.values(data.watch), ...Object.values(data.votes).filter(x => x.v > 0 && !data.films[x.key])].map(f => [f.key, f])).values()];
+  for (const f of sampleBy(liked, 5, () => 1)) take(recommendationsFor(f.kind || 'movie', f.id), { key: f.key, title: f.title, note: 7, liked: true });
   for (const f of neg) take(recommendationsFor(f.kind || 'movie', f.id), { key: f.key, title: f.title, note: f.note });
   const topGenres = sampleBy(Object.entries(profile.genre).filter(([, v]) => v > 0.05).sort((a, b) => b[1] - a[1]).slice(0, 7), 4, x => x[1]).map(([g]) => +g);
   const tvGenres = [...new Set(topGenres.map(g => TV_GENRE_OF[g]).filter(Boolean))];
@@ -205,17 +214,17 @@ async function buildRecs() {
     const mon = { with_watch_monetization_types: 'flatrate|free|ads' }, svc = { with_watch_providers: ids, ...mon };
     for (const kind of ['movie', 'tv']) {
       const tv = kind === 'tv', g = tv ? tvGenres : topGenres, date = tv ? 'first_air_date' : 'primary_release_date';
-      // Beliebtes in deinen Genres, quer durch den Katalog
-      for (let i = 0; i < 3; i++) take(discoverRandom(kind, { ...svc, ...(g.length ? { with_genres: g.join('|') } : {}) }, 25));
+      // Deine Genres, quer durch den Katalog – nicht nur, was gerade beliebt ist
+      for (const sort_by of ['vote_average.desc', 'vote_count.desc', 'popularity.desc']) take(discoverRandom(kind, { ...svc, sort_by, ...(g.length ? { with_genres: g.join('|') } : {}) }, 25));
       take(discoverRandom(kind, { ...svc, sort_by: 'vote_average.desc', 'vote_count.gte': tv ? 200 : 500 }, 25));
       // Geheimtipps: gut bewertet, aber wenig bekannt
-      take(discoverRandom(kind, { ...svc, 'vote_average.gte': 6.8, 'vote_count.gte': 80, 'vote_count.lte': tv ? 600 : 1500 }, 25));
-      // Neues der letzten zwei Jahre
-      take(discoverRandom(kind, { ...svc, [date + '.gte']: yearAgo(2), 'vote_count.gte': 60 }, 10));
+      take(discoverRandom(kind, { ...svc, sort_by: 'vote_average.desc', 'vote_average.gte': 6.8, 'vote_count.gte': 80, 'vote_count.lte': tv ? 600 : 1500 }, 25));
+      // Neues der letzten zwei Jahre, das gut ankam (eine von vielen Spuren)
+      take(discoverRandom(kind, { ...svc, sort_by: 'vote_average.desc', [date + '.gte']: yearAgo(2), 'vote_count.gte': 60 }, 10));
       // jeder Dienst einzeln, damit nicht Netflix und Prime alles füllen
-      for (const s of SERVICES.filter(s => settings.myServices.includes(s.key))) take(discoverRandom(kind, { with_watch_providers: s.ids.join('|'), ...mon, 'vote_count.gte': 80 }, 15));
+      for (const s of SERVICES.filter(s => settings.myServices.includes(s.key))) take(discoverRandom(kind, { with_watch_providers: s.ids.join('|'), ...mon, sort_by: Math.random() < 0.5 ? 'vote_average.desc' : 'vote_count.desc', 'vote_count.gte': 80 }, 15));
       // zwei zufällige Länder
-      for (const land of sampleBy(['DE', 'GB', 'FR', 'ES', 'IT', 'KR', 'DK', 'SE', 'NO'], 2, () => 1)) take(discoverRandom(kind, { ...svc, with_origin_country: land, 'vote_count.gte': 60 }, 10));
+      for (const land of sampleBy(['DE', 'GB', 'FR', 'ES', 'IT', 'KR', 'DK', 'SE', 'NO'], 2, () => 1)) take(discoverRandom(kind, { ...svc, with_origin_country: land, sort_by: 'vote_average.desc', 'vote_count.gte': 60 }, 10));
     }
     // zwei zufällige Jahrzehnte (im erlaubten Jahresbereich) – bringt auch ältere Perlen
     const from = Math.max(1960, +(settings.years?.from || 1960)), to = Math.min(new Date().getFullYear(), +(settings.years?.to || 9999));
@@ -224,7 +233,9 @@ async function buildRecs() {
       take(discoverRandom('movie', { ...svc, 'primary_release_date.gte': `${dec}-01-01`, 'primary_release_date.lte': `${dec + 9}-12-31`, sort_by: 'vote_average.desc', 'vote_count.gte': 300 }, 10));
     }
   }
-  take(trending('all', 1 + Math.floor(Math.random() * 3)));
+  // „Überrasch mich“: Genres außerhalb deiner Favoriten, die du nicht ausdrücklich ablehnst
+  const far = Object.keys(GENRES).map(Number).filter(g => g < 10762 && !topGenres.includes(g) && !isBlocked({ genres: [g] }) && (profile.genre[g] || 0) > -0.1);
+  for (const g of sampleBy(far, [0, 0, 1, 3, 6][surprise()], () => 1)) take(discoverRandom('movie', { ...(ids ? { with_watch_providers: ids, with_watch_monetization_types: 'flatrate|free|ads' } : {}), with_genres: g, sort_by: 'vote_average.desc', 'vote_count.gte': 300 }));
   await Promise.all(jobs);
   return remember([...cands.values()].map(c => smartBonus({ ...c, ...scoreCandidate(c, profile, table) })).sort((a, b) => b.match - a.match));
 }
@@ -233,9 +244,18 @@ function ensureRecs() {
   if (recState.sig === sig && (recState.list || recState.loading)) return;
   recCount = 40;
   recState = {
-    sig, list: null, err: '', loading: buildRecs().then(l => { if (recState.sig === sig) { recState.list = l; recState.loading = null; recOrder = varietyOrder(l, shownNow()); if (view === 'fuerdich') render(); } })
+    sig, list: null, err: '', loading: buildRecs().then(l => { if (recState.sig === sig) { recState.list = l; recState.loading = null; recOrder = orderRecs(l); if (view === 'fuerdich') render(); } })
       .catch(e => { if (recState.sig === sig) { recState.err = e.message; recState.loading = null; if (view === 'fuerdich') render(); } })
   };
+}
+// Neu gelernt → Prozente der vorhandenen Vorschläge neu berechnen, ohne alles neu zu laden
+function rescoreRecs(keepVisible = true) {
+  if (!recState.list) return;
+  const { profile, table } = myTaste();
+  recState.list = remember(recState.list.filter(c => !skipRec(c.key)).map(({ match, reasons, est, ...c }) => smartBonus({ ...c, ...scoreCandidate(c, profile, table) })));
+  recState.sig = dataSig();
+  const vis = new Set(keepVisible ? recVisible : []);
+  recOrder = [...vis, ...orderRecs(recState.list.filter(c => !vis.has(c.key)))];
 }
 function dropRec(key) { if (recState.list) { recState.list = recState.list.filter(c => c.key !== key); recState.sig = dataSig(); } }
 function renderForYou(el) {
@@ -252,13 +272,15 @@ function renderForYou(el) {
     ${calendarCard()}
     ${challengeCard()}
     ${n < 3 ? `<div class="card hint-card"><b>Je mehr du bewertest, desto besser passen die Vorschläge.</b><br>Bewerte mindestens 3 Filme oder Serien, die du kennst – am schnellsten über deinen Netflix-Verlauf.<button class="btn primary" data-nf="open">📥 Netflix-Verlauf importieren</button><button class="btn" data-go="suche">🔍 Suchen & bewerten</button></div>` : ''}
-    ${trendStrip()}
-    ${rewatchStrip()}
     <div class="recs-head"><h3 class="sec">✨ Für dich</h3><button class="btn shuffle" data-act="shuffle">🔀 Neu mischen</button></div>
     ${kindSeg(recKind, 'reckind')}
     <div class="chips">${chips}</div>
     <label class="switch-row"><input type="checkbox" id="onlyMine" ${settings.onlyMine ? 'checked' : ''}><span>Nur was ich bei <b>meinen Diensten</b> schauen kann</span></label>
-    <div id="recs"></div>`;
+    ${surpriseRow()}
+    <button class="mini rec-last" data-sw="last">🕘 Zuletzt vorgeschlagen</button>
+    <div id="recs"></div>
+    ${rewatchStrip()}
+    ${trendStrip()}`;
   $('#onlyMine', el).addEventListener('change', e => { settings.onlyMine = e.target.checked; saveSettings(); render(); });
   const box = $('#recs', el);
   if (recState.err) { box.innerHTML = errorBox(recState.err); return; }
@@ -323,6 +345,7 @@ const shownNow = () => { const s = readShown(), t = Date.now(); recShown.forEach
 function markShown(keys) {
   const s = readShown(), now = Date.now();
   // höchstens einmal je halbem Tag zählen
+  rememberLast(keys);
   keys.forEach(k => { if (now - shownAt(s[k]) > 12 * 3600e3) s[k] = { t: now, n: (s[k]?.n || (s[k] ? 1 : 0)) + 1 }; });
   for (const k in s) if (now - shownAt(s[k]) > 180 * 864e5) delete s[k];
   try { localStorage.setItem(shownKey(), JSON.stringify(s)); } catch (_) { }
@@ -339,7 +362,7 @@ function watchShown(box) {
   box.querySelectorAll('.rec[data-open]').forEach(x => obs.observe(x));
 }
 // Wie viele gute, noch nicht gezeigte Titel sind übrig?
-const unseenRecs = () => { const s = shownNow(); return (recState.list || []).filter(c => c.match >= 58 && !(settings.onlyMine && c.off) && !isResting(s[c.key]) && (recKind === 'alle' || c.kind === recKind) && (recFilter === 'alle' || fitsDim(c.est, recFilter))).length; };
+const unseenRecs = () => { const s = shownNow(); return (recState.list || []).filter(c => c.match >= SURPRISE[surprise()].floor + 8 && !(settings.onlyMine && c.off) && !isResting(s[c.key]) && (recKind === 'alle' || c.kind === recKind) && (recFilter === 'alle' || fitsDim(c.est, recFilter))).length; };
 // Nachschub im Hintergrund: weitere Titel suchen und hinten anfügen – was gerade zu sehen ist, bleibt stehen
 let growing = null;
 function growRecs() {
@@ -348,9 +371,9 @@ function growRecs() {
   const p = buildRecs().then(l => {
     if (recState !== st) return;
     const have = new Set(st.list.map(c => c.key));
-    st.list = [...st.list, ...l.filter(c => !have.has(c.key) && !data.films[c.key] && !data.hidden[c.key] && !data.watch[c.key])];
+    st.list = [...st.list, ...l.filter(c => !have.has(c.key) && !skipRec(c.key))];
     const vis = new Set(recVisible);
-    recOrder = [...recVisible, ...varietyOrder(st.list.filter(c => !vis.has(c.key)), shownNow())];
+    recOrder = [...recVisible, ...orderRecs(st.list.filter(c => !vis.has(c.key)))];
     if (view === 'fuerdich' && !pages.length && recVisible.length < recCount) render();
   }).catch(() => { }).finally(() => { if (growing?.st === st) growing = null; });
   growing = { st, p }; return p;
@@ -360,7 +383,7 @@ async function shuffleRecs() {
   const st = recState; if (!st.list) return;
   vib(); recVisible.forEach(k => recShown.add(k));
   if (unseenRecs() < 60) { const b = $('#recs'); if (b) b.innerHTML = skeleton(4); await growRecs(); if (recState !== st) return; }
-  recOrder = varietyOrder(st.list, shownNow());
+  recOrder = orderRecs(st.list);
   recCount = 40; stripMix = new Map();
   if (view === 'fuerdich' && !pages.length) { render(); window.scrollTo({ top: 0, behavior: 'smooth' }); }
   if (unseenRecs() < 250) growRecs(); // schon für das nächste Mal
@@ -648,7 +671,7 @@ function renderMine(el) {
   const all = Object.values(data.films);
   if (!all.length && !Object.keys(data.progress).length) { el.innerHTML = `<div class="empty big">Noch nichts bewertet.<br><button class="btn primary" data-go="suche">🔍 Ersten Film oder Serie eintragen</button><br><button class="btn" data-nf="open">📥 Netflix-Verlauf importieren</button></div>`; return; }
   const films = all.filter(f => mineKind === 'alle' || (f.kind || 'movie') === mineKind);
-  const prof = tasteProfile(data.films);
+  const prof = myTaste().profile;
   const favG = Object.entries(prof.genre).filter(([g]) => prof.genreCount[g] >= 2).sort((a, b) => b[1] - a[1])[0];
   el.innerHTML = `
     <div class="stats">
@@ -712,7 +735,7 @@ function renderWatch(el) {
   el.innerHTML = skeleton(Math.min(3, list.length));
   Promise.all(list.map(f => getAvail(f.key))).then(avs => {
     if (view !== 'merk') return;
-    const profile = tasteProfile(data.films), table = genreDimTable(data.films), showMatch = Object.keys(data.films).length >= 3;
+    const { profile, table } = myTaste(), showMatch = Object.keys(data.films).length >= 3;
     const items = list.map((f, i) => ({ f, av: avs[i], sc: scoreCandidate(f, profile, table) }));
     const card = ({ f, av, sc }) => `<div class="rec card" data-open="${f.key}">${posterImg(f)}
       <div class="rec-main"><div class="rec-top">${showMatch ? `<span class="match ${sc.match >= 75 ? 'hi' : sc.match >= 55 ? 'mid' : ''}">${sc.match} %</span>` : ''}<span class="tmdb">★ ${fmtNum(f.vote)}</span></div>
@@ -833,12 +856,8 @@ document.addEventListener('click', async e => {
     case 'rate': return openRate(key);
     case 'watch': setWatch(key, true); dropRec(key); toast('🔖 Auf die Merkliste gesetzt', () => { setWatch(key, false); refresh(); }); return refresh();
     case 'unwatch': setWatch(key, false); return refresh();
-    case 'hide': {
-      data.hidden[key] = stamp(); save(); dropRec(key); t.closest('.rec')?.classList.add('gone');
-      toast('Ausgeblendet', () => { delete data.hidden[key]; save(); recState.sig = ''; render(); });
-      setTimeout(render, 250); return;
-    }
-    case 'unhide': e.preventDefault(); data.hidden = {}; save(); return renderSettings(page);
+    case 'hide': return hideRec(key);
+    case 'unhide': e.preventDefault(); Object.keys(data.hidden).forEach(k => { setHidden(k, false); dropVote(k); }); save(); recState.sig = ''; return renderSettings(page);
     case 'delete': {
       const old = data.films[key]; delete data.films[key]; data.tomb['films:' + key] = stamp(); save();
       toast('Bewertung gelöscht', () => { data.films[key] = { ...old, ts: stamp() }; delete data.tomb['films:' + key]; save(); refresh(); });

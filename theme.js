@@ -91,7 +91,7 @@ function heroTipHtml(list) {
   let c = st.day === today && st.c && !data.films[st.c.key] && !data.hidden[st.c.key] && !isBlocked(st.c) ? st.c : null;
   if (!c) {
     const past = st.past || {}; for (const k in past) if (Date.now() - past[k] > 60 * 864e5) delete past[k];
-    c = [...list].filter(x => x.backdrop && !past[x.key]).sort((a, b) => b.match - a.match)[0]; if (!c) return '';
+    c = [...list].filter(x => x.backdrop && !past[x.key] && !trendKeys.has(x.key)).sort((a, b) => b.match - a.match)[0]; if (!c) return '';
     past[c.key] = Date.now();
     try { localStorage.setItem(store, JSON.stringify({ day: today, c, past })); } catch (_) { }
   }
