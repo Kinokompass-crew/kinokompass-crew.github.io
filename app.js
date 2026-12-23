@@ -139,6 +139,16 @@ function closePage() {
   return true;
 }
 function closeAllPages() { while (pages.length) closePage(); }
+// Großer Bildschirm: Seiten stehen als Spalte rechts – ein Klick daneben schließt sie (und löst dort sonst nichts aus).
+// Tab-Leiste und Knöpfe in der Kopfzeile funktionieren weiter.
+document.addEventListener('click', e => {
+  const t = e.target, beside = t === document.body || t === document.documentElement || t.closest?.('#view, .topbar');
+  if (!pages.length || !beside || t.closest('.topbar button')) return;
+  e.preventDefault(); e.stopImmediatePropagation();
+  const r = pages.at(-1).rate; // angefangene Bewertung nicht aus Versehen verwerfen
+  if (r && r.note !== (data.films[r.item.key]?.note || 0)) return toast('Bewertung noch nicht gespeichert – mit ‹ verwerfen');
+  closeAllPages();
+}, true);
 // Nach rechts wischen (überall) oder nach unten wischen (wenn ganz oben) schließt die Seite
 function attachSwipe(p) {
   const el = p.el; let sx = 0, sy = 0, dx = 0, dy = 0, mode = null, t0 = 0;
