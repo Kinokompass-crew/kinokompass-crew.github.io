@@ -1,29 +1,40 @@
 'use strict';
 /* ════════════ Kinokompass – Darstellung & Gefühl ════════════
-   Modi Dunkel / Hell / Kino (schwarz-gold mit Vorhang), Profilfarbe als Akzent, Startanimation, Konfetti,
+   Modi Dunkel / Schwarz (mehr Kontrast) / Hell / Kino (schwarz-gold mit Vorhang), Farbwelt + Farbstärke, Profilfarbe als Akzent, Startanimation, Konfetti,
    Poster-Übergang in die Details (FLIP), großer „Tipp des Tages“ auf der Startseite.
    Lädt im <head> (vor allem anderen), damit Modus und Farbe ohne Aufblitzen gesetzt sind. */
 
+// Farbwelt und Farbstärke gelten nur in den dunklen Modi; Hell und Kino haben eigene feste Farben
+function setTint(r, s) {
+  if (['dark', 'black'].includes(s.theme || 'dark')) { r.dataset.tint = s.tint || 'gold'; r.dataset.tintlevel = s.tintLevel || 'soft'; }
+  else { delete r.dataset.tint; delete r.dataset.tintlevel; }
+}
 (function applyEarly() {
   try {
     const s = JSON.parse(localStorage.getItem('kino.settings')) || {}, pr = JSON.parse(localStorage.getItem('kino.profiles')) || {};
     const cur = (pr.list || []).find(p => p.id === pr.current);
     document.documentElement.dataset.theme = s.theme || 'dark';
+    setTint(document.documentElement, s);
     if (cur?.color) document.documentElement.style.setProperty('--acc', cur.color);
     if (s.splash === false) document.documentElement.classList.add('no-splash');
   } catch (_) { }
 })();
 
-const THEMES = [{ key: 'dark', label: 'Dunkel', icon: '🌙' }, { key: 'light', label: 'Hell', icon: '☀️' }, { key: 'kino', label: 'Kino', icon: '🎭' }];
+const THEMES = [{ key: 'dark', label: 'Dunkel', icon: '🌙' }, { key: 'black', label: 'Schwarz', icon: '⚫' }, { key: 'light', label: 'Hell', icon: '☀️' }, { key: 'kino', label: 'Kino', icon: '🎭' }];
+const TINTS = [['gold', 'Gold', '#f5b942', '#fb7185'], ['sunset', 'Abendrot', '#fb923c', '#f472b6'], ['rubin', 'Rubin', '#f87171', '#fb923c'], ['beere', 'Beere', '#f472b6', '#a78bfa'], ['lavendel', 'Lavendel', '#a78bfa', '#38bdf8'], ['ozean', 'Ozean', '#38bdf8', '#818cf8'], ['wald', 'Wald', '#4ade80', '#2dd4bf']]; // Farben wie in styles.css
+const TINT_LEVELS = [['off', 'Aus'], ['soft', 'Dezent'], ['strong', 'Kräftig']];
 const PROFILE_COLORS = ['#f5b942', '#f87171', '#fb923c', '#4ade80', '#38bdf8', '#a78bfa', '#f472b6', '#2dd4bf'];
 const reducedMotion = () => window.matchMedia?.('(prefers-reduced-motion: reduce)').matches;
 
+// color-mix() liefert „color(srgb …)“ – für die Statusleiste in rgb() umrechnen
+const plainColor = c => { const m = /^color\(srgb ([\d.]+) ([\d.]+) ([\d.]+)/.exec(c); return m ? `rgb(${m.slice(1).map(x => Math.round(x * 255)).join(', ')})` : c; };
 function applyTheme() {
   const r = document.documentElement;
   r.dataset.theme = settings.theme || 'dark';
+  setTint(r, settings);
   const c = curProfile()?.color;
   if (c) r.style.setProperty('--acc', c); else r.style.removeProperty('--acc');
-  document.querySelector('meta[name=theme-color]')?.setAttribute('content', getComputedStyle(document.body).backgroundColor || '#101014');
+  document.querySelector('meta[name=theme-color]')?.setAttribute('content', plainColor(getComputedStyle(document.body).backgroundColor) || '#101014');
 }
 
 /* ─── Startanimation (bzw. Vorhang im Kino-Modus) ─── */
@@ -106,18 +117,27 @@ function heroTipHtml(list) {
 }
 
 /* ─── Einstellungen: Darstellung ─── */
+function tintSettings() {
+  if (!['dark', 'black'].includes(settings.theme || 'dark')) return '<p class="small muted">Farbwelt und Farbstärke gibt es in den Modi Dunkel und Schwarz.</p>';
+  return `<span class="lbl">Farbwelt</span>
+    <div class="tint-grid">${TINTS.map(([k, l, a, b]) => `<button class="${(settings.tint || 'gold') === k ? 'on' : ''}" data-th="tint" data-v="${k}"><i style="background:linear-gradient(135deg,${a},${b})"></i>${l}</button>`).join('')}</div>
+    <span class="lbl">Farbstärke</span>
+    <div class="segtabs">${TINT_LEVELS.map(([k, l]) => `<button class="${(settings.tintLevel || 'soft') === k ? 'on' : ''}" data-th="tintLevel" data-v="${k}">${l}</button>`).join('')}</div>`;
+}
 function themeSettingsCard() {
   return `<div class="card"><h3 class="sec">🎨 Darstellung</h3>
     <div class="segtabs">${THEMES.map(t => `<button class="${(settings.theme || 'dark') === t.key ? 'on' : ''}" data-th="theme" data-v="${t.key}">${t.icon} ${t.label}</button>`).join('')}</div>
+    ${tintSettings()}
     <label class="switch-row"><input type="checkbox" data-th="splash" ${settings.splash !== false ? 'checked' : ''}><span>Startanimation (im Kino-Modus: Vorhang)</span></label>
     <label class="switch-row"><input type="checkbox" data-th="haptics" ${settings.haptics !== false ? 'checked' : ''}><span>Vibration bei Noten, Treffern & Co.</span></label>
-    <p class="small muted">Die Akzentfarbe stellst du je Profil ein: Profilbild → Bearbeiten.</p></div>`;
+    <p class="small muted">${curProfile()?.color ? 'Dein Profil hat eine eigene Farbe. Sie ersetzt bei Knöpfen und Markierungen die Farbwelt' : 'Jedes Profil kann zusätzlich eine eigene Farbe für Knöpfe und Markierungen haben'}: Profilbild → Bearbeiten.</p></div>`;
 }
 document.addEventListener('click', e => {
   const t = e.target.closest('[data-th]'); if (!t) return;
   const p = pages.at(-1);
   switch (t.dataset.th) {
     case 'theme': settings.theme = t.dataset.v; saveSettings(); applyTheme(); vib(); if (settings.theme === 'kino') curtain(); return p?.settings && renderSettings(p);
+    case 'tint': case 'tintLevel': settings[t.dataset.th] = t.dataset.v; saveSettings(); applyTheme(); vib(); return p?.settings && renderSettings(p);
     case 'splash': settings.splash = t.checked; return saveSettings();
     case 'haptics': settings.haptics = t.checked; saveSettings(); return vib('success');
   }
