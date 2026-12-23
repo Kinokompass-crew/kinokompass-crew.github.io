@@ -140,7 +140,7 @@ async function openQuick(key) {
       ${rated ? '' : `<button data-q="${watched ? 'unwatch' : 'watch'}">${watched ? '✓ Von der Merkliste nehmen' : '🔖 Merken'}</button>`}
       <button data-q="rate">${rated ? '✎ Bewertung ändern' : '⭐ Bewerten'}</button>
       <button data-q="play" hidden>▶ Schauen</button>
-      <button data-q="trailer" hidden>🎞️ Trailer</button>
+      <button data-q="trailer">🎞️ Trailer</button>
       <button data-q="chain">🔗 Ähnliches finden</button>
       ${frReady() && friendList().length ? '<button data-q="recommend">📨 Empfehlen</button>' : ''}
       ${rated ? '' : '<button data-q="hide">✕ Kein Interesse</button>'}
@@ -155,9 +155,9 @@ async function openQuick(key) {
   sheet.addEventListener('touchstart', e => { sy = e.touches[0].clientY; dy = 0; sheet.style.transition = 'none'; }, { passive: true });
   sheet.addEventListener('touchmove', e => { if (sy == null) return; dy = Math.max(0, e.touches[0].clientY - sy); if (dy > 4) { e.preventDefault(); sheet.style.transform = `translateY(${dy}px)`; } }, { passive: false });
   sheet.addEventListener('touchend', () => { sheet.style.transition = ''; if (dy > 70) { vib(); close(); } else sheet.style.transform = ''; sy = null; });
-  // Trailer und „Schauen“ erst zeigen, wenn bekannt
+  // „Schauen“ erst zeigen, wenn bekannt
   getAvail(key).then(av => { if (av?.mine.length) { const btn = m.querySelector('[data-q="play"]'); btn.hidden = false; btn.textContent = `▶ Bei ${av.mine[0].name} schauen`; btn.dataset.svc = av.mine[0].key; } });
-  details(parseKey(key).kind, parseKey(key).id).then(d => { known.set(key, { ...b, ...d }); if (d.trailer) m.querySelector('[data-q="trailer"]').hidden = false; }).catch(() => { });
+  details(parseKey(key).kind, parseKey(key).id).then(d => { known.set(key, { ...b, ...d }); }).catch(() => { });
   m.querySelector('.qm-list').onclick = e => {
     const q = e.target.closest('[data-q]')?.dataset.q; if (!q) return;
     close();

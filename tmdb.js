@@ -122,15 +122,17 @@ async function details(kind, id) {
     directors: (tv ? (m.created_by || []) : (credits?.crew || []).filter(c => c.job === 'Director')).slice(0, 2).map(c => ({ id: c.id, name: c.name, photo: c.profile_path || '' })),
     cast: (credits?.cast || []).slice(0, 10).map(c => ({ id: c.id, name: c.name, photo: c.profile_path || '', role: c.character || c.roles?.[0]?.character || '' })),
     providers: provFrom(m['watch/providers']),
-    trailer: pickTrailer(m.videos?.results),
+    trailers: pickTrailers(m.videos?.results),
     recs: (m.recommendations?.results || []).map(x => slim(x, kind))
   };
 }
-function pickTrailer(list) {
-  const yt = (list || []).filter(v => v.site === 'YouTube' && v.key);
-  const score = v => (v.type === 'Trailer' ? 4 : v.type === 'Teaser' ? 2 : 0) + (v.iso_639_1 === 'de' ? 3 : 0) + (v.official ? 1 : 0);
-  const best = yt.sort((a, b) => score(b) - score(a))[0];
-  return best && score(best) >= 2 ? { key: best.key, name: best.name, de: best.iso_639_1 === 'de' } : null;
+// Alle Trailer/Teaser, die besten zuerst (deutsch vor englisch, Trailer vor Teaser). Clips und Making-ofs zählen nicht.
+function pickTrailers(list) {
+  const score = v => (v.type === 'Trailer' ? 4 : 2) + (v.iso_639_1 === 'de' ? 3 : 0) + (v.official ? 1 : 0)
+    - (/audiodeskription|audio.?descri|geb(ä|ae)rdensprache|sign language|\basl\b/i.test(v.name || '') ? 6 : 0);
+  return (list || []).filter(v => v.site === 'YouTube' && v.key && (v.type === 'Trailer' || v.type === 'Teaser'))
+    .sort((a, b) => score(b) - score(a) || String(b.published_at || '').localeCompare(String(a.published_at || '')))
+    .slice(0, 8).map(v => ({ key: v.key, name: v.name, de: v.iso_639_1 === 'de' }));
 }
 // Anbieter-Antwort → { flat, free, rent, buy, link } für das gewählte Land
 function provFrom(r) {

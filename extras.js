@@ -128,7 +128,7 @@ function todayCard(d, av, mates = []) {
     ${showMatch && d.reasons?.length ? `<div class="why">${esc(d.reasons.join(' · '))}</div>` : ''}
     ${d.overview ? `<p class="small">${esc(d.overview.length > 260 ? d.overview.slice(0, 257) + ' …' : d.overview)}</p>` : ''}
     <div class="d-acts">
-      ${d.trailer ? `<button class="btn" data-act="trailer" data-key="${d.key}">▶ Trailer</button>` : ''}
+      <button class="btn" data-act="trailer" data-key="${d.key}">▶ Trailer</button>
       <button class="btn" data-act="watch" data-key="${d.key}">🔖 Merken</button>
       <button class="btn" data-open="${d.key}">Details</button>
     </div>

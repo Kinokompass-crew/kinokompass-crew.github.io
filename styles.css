@@ -647,6 +647,9 @@ code { font-size: 12px; background: var(--bg2); padding: 1px 5px; border-radius:
 .upd { display: block; margin: 0 0 12px; padding: 12px 14px; border-radius: var(--r); background: color-mix(in srgb, var(--good) 15%, var(--card)); border: 1px solid var(--good); color: var(--text); text-decoration: none; font-size: 14px; }
 .chip.ghost { background: none; color: var(--muted); }
 
+.tr-list { display: flex; flex-direction: column; gap: 6px; }
+.tr-item { display: flex; align-items: center; gap: 8px; min-height: 44px; padding: 8px 12px; border: 1px solid var(--line); border-radius: 12px; background: var(--card); text-align: left; }
+.tr-item span:first-child { flex: 1; min-width: 0; } .tr-item.on { border-color: var(--acc); }
 /* Wischen, „Warum nicht?“, Regler */
 .why-card { display: block; cursor: default; }
 .why-head { display: flex; align-items: center; justify-content: space-between; gap: 10px; font-size: 14px; }

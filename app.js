@@ -571,7 +571,7 @@ function renderDetail(p) {
     <div class="d-acts">
       <button class="btn primary" data-act="rate" data-key="${d.key}">${mine ? '✎ Ändern' : '⭐ Bewerten'}</button>
       ${mine ? '' : `<button class="btn ${watched ? 'on' : ''}" data-act="${watched ? 'unwatch' : 'watch'}" data-key="${d.key}">${watched ? '✓ Gemerkt' : '🔖 Merken'}</button>`}
-      ${d.trailer ? `<button class="btn" data-act="trailer" data-key="${d.key}">▶ Trailer</button>` : ''}
+      <button class="btn" data-act="trailer" data-key="${d.key}">▶ Trailer</button>
       ${frReady() && friendList().length ? `<button class="btn" data-fr="recommend" data-key="${d.key}">📨 Empfehlen</button>` : ''}
     </div>
     ${friendNotes(d.key)}
@@ -610,15 +610,42 @@ function openService(key, svcKey) {
   const url = s?.search ? s.search + encodeURIComponent(b?.title || '') : known.get(key)?.providers?.link;
   if (url) { const a = document.createElement('a'); a.href = url; a.target = '_blank'; a.rel = 'noopener'; a.click(); }
 }
-function openTrailer(key) {
-  const d = known.get(key); if (!d?.trailer) return;
-  const url = 'https://www.youtube.com/watch?v=' + d.trailer.key;
-  if (isNative() || window.kinoDesktop) { const a = document.createElement('a'); a.href = url; a.target = '_blank'; a.rel = 'noopener'; a.click(); return; }
-  const p = openPage('Trailer', { cls: 'trailer-page' });
-  p.body.innerHTML = `<div class="video"><iframe src="https://www.youtube-nocookie.com/embed/${encodeURIComponent(d.trailer.key)}?autoplay=1&rel=0&hl=de" allow="autoplay; encrypted-media; picture-in-picture; fullscreen" allowfullscreen title="Trailer"></iframe></div>
-    <h3 class="sec">${esc(d.title)}</h3><p class="small muted">${esc(d.trailer.name)}${d.trailer.de ? '' : ' (englisch – kein deutscher Trailer gefunden)'}</p>
-    <a class="btn" href="${url}" target="_blank" rel="noopener">Auf YouTube öffnen ↗</a>`;
+/* Trailer: Browser und Mac-App spielen hier ab, Android öffnet YouTube. Lässt sich ein Video nicht abspielen (gesperrt,
+   gelöscht), kommt automatisch das nächste; ganz ohne Trailer hilft die YouTube-Suche. */
+function openExternal(url) { const a = document.createElement('a'); a.href = url; a.target = '_blank'; a.rel = 'noopener'; document.body.appendChild(a); a.click(); a.remove(); }
+const ytUrl = k => 'https://www.youtube.com/watch?v=' + encodeURIComponent(k);
+const ytSearch = d => 'https://www.youtube.com/results?search_query=' + encodeURIComponent(`${d.title} ${d.year || ''} Trailer deutsch`);
+async function openTrailer(key) {
+  // Nicht auf „known“ verlassen: Vorschläge, die im Hintergrund nachladen, kennen keine Trailer
+  let d = known.get(key);
+  if (!d?.trailers) { try { const { kind, id } = parseKey(key); d = { ...d, ...await details(kind, id) }; } catch (e) { return toast(e.message); } }
+  const embed = !isNative() && (!window.kinoDesktop || window.kinoDesktop.embed);
+  if (!d.trailers.length) { toast('Kein Trailer hinterlegt – suche auf YouTube'); return openExternal(ytSearch(d)); }
+  const p = openPage('Trailer', { cls: 'trailer-page' }); p.trailer = { d, i: 0, bad: new Set(), embed };
+  renderTrailer(p);
+  if (!embed) openExternal(ytUrl(d.trailers[0].key));
 }
+function renderTrailer(p) {
+  const { d, i, bad, embed } = p.trailer, t = d.trailers[i], allBad = bad.size === d.trailers.length;
+  // Absender (Referer) muss mit, sonst zeigt YouTube „Fehler 153“
+  p.body.innerHTML = `${embed && !allBad ? `<div class="video"><iframe src="https://www.youtube-nocookie.com/embed/${encodeURIComponent(t.key)}?autoplay=1&rel=0&hl=de&playsinline=1&enablejsapi=1${/^http/.test(location.origin) ? '&origin=' + encodeURIComponent(location.origin) : ''}" referrerpolicy="strict-origin-when-cross-origin" allow="autoplay; encrypted-media; picture-in-picture; fullscreen" allowfullscreen title="Trailer"></iframe></div>` : ''}
+    <h3 class="sec">${esc(d.title)}</h3>
+    ${allBad ? '<p class="small">Diese Trailer lassen sich hier nicht abspielen. Auf YouTube klappt es meistens trotzdem.</p>' : `<p class="small muted">${esc(t.name)}${t.de ? '' : ' (nicht auf Deutsch)'}</p>`}
+    <div class="row2"><a class="btn ${embed && !allBad ? '' : 'primary'}" href="${ytUrl(t.key)}" target="_blank" rel="noopener">Auf YouTube öffnen ↗</a><a class="btn" href="${esc(ytSearch(d))}" target="_blank" rel="noopener">🔍 Anderen suchen</a></div>
+    ${d.trailers.length > 1 ? `<h3 class="sec">Weitere Trailer</h3><div class="tr-list">${d.trailers.map((x, j) => `<button class="tr-item ${j === i ? 'on' : ''}" data-act="trailer-pick" data-i="${j}">▶ <span>${esc(x.name)}</span><span class="muted small">${bad.has(j) ? 'gesperrt' : x.de ? 'deutsch' : 'englisch'}</span></button>`).join('')}</div>` : ''}`;
+  const f = $('iframe', p.body);
+  if (f) f.addEventListener('load', () => f.contentWindow?.postMessage(JSON.stringify({ event: 'listening', id: 1, channel: 'widget' }), 'https://www.youtube-nocookie.com'));
+}
+// Meldungen des YouTube-Players: 2/5/100/101/150/153 = lässt sich nicht abspielen → nächster Trailer
+window.addEventListener('message', e => {
+  if (e.origin !== 'https://www.youtube-nocookie.com') return;
+  const p = pages.at(-1), f = p?.trailer && $('iframe', p.body); if (!f || e.source !== f.contentWindow) return;
+  let m; try { m = JSON.parse(e.data); } catch (_) { return; }
+  if (m.event !== 'onError') return;
+  const s = p.trailer; s.bad.add(s.i);
+  const next = s.d.trailers.findIndex((_, j) => !s.bad.has(j)); if (next >= 0) s.i = next;
+  renderTrailer(p);
+});
 
 /* ════════════ Bewerten (zwei Schritte) ════════════ */
 async function openRate(key) {
@@ -864,6 +891,7 @@ document.addEventListener('click', async e => {
       return refresh();
     }
     case 'trailer': return openTrailer(key);
+    case 'trailer-pick': page.trailer.i = +t.dataset.i; page.trailer.bad.delete(page.trailer.i); renderTrailer(page); if (!page.trailer.embed) openExternal(ytUrl(page.trailer.d.trailers[page.trailer.i].key)); return;
     case 'play': return openService(key, t.dataset.svcKey);
     case 'shuffle': return shuffleRecs();
     case 'more': recCount += 20; if (unseenRecs() < 60) growRecs(); return render();
