@@ -4,7 +4,7 @@
    Filmdatenbank-Antworten: erst Netz, ohne Netz die letzte gespeicherte Antwort.
    GitHub/OMDb: immer direkt (Sync und Schlüssel werden nie zwischengespeichert).
    VERSION wird beim Veröffentlichen durch den Commit ersetzt → neue Version = neuer Speicher. */
-const VERSION = 'd8108ee3b7';
+const VERSION = 'f5a3720aae';
 const APP = 'kk-app-' + VERSION, IMG = 'kk-img', API = 'kk-api';
 
 self.addEventListener('install', e => { e.waitUntil(caches.open(APP).then(c => c.addAll(['./', './index.html', './styles.css', './icon.png'])).catch(() => { })); });

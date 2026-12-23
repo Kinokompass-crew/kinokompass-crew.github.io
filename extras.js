@@ -276,6 +276,7 @@ function openAlerts() {
 /* ════════════ Einstellungen: OMDb, Benachrichtigungen, QR ════════════ */
 function settingsExtras() {
   return `
+    <div class="card"><h3 class="sec">⭐ Lieblingsleute</h3><p class="small muted">Schauspieler, Regie und Autoren, deren Filme du öfter sehen willst.</p><button class="btn" data-fav-page>Auswählen</button></div>
     <div class="card"><h3 class="sec">🏠 Startseite</h3><p class="small muted">Bereiche ausblenden und sortieren.</p><button class="btn" data-home="edit">Startseite anpassen</button></div>
     ${leavingSettings()}
     ${planerSettingsCard()}

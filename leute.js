@@ -50,25 +50,39 @@ async function addFavByName(names) {
     try { const x = (await tmdb('/search/person', { query: n })).results?.[0]; if (x) { setFav({ id: x.id, name: x.name, photo: x.profile_path }, true); got.push(x.name); } } catch (_) { }
   }
   toast(got.length ? `⭐ ${got.join(', ')} – Vorschläge werden angepasst` : 'Nicht gefunden – prüf deine Internetverbindung');
-  render();
+  favChanged();
 }
 const favIdeas = () => { const have = new Set(favPeople().map(p => p.name.toLowerCase())); return FAV_IDEAS.filter(n => !have.has(n.toLowerCase())); };
 const favChips = n => favIdeas().slice(0, n).map(x => `<button class="chip" data-fav-name="${esc(x)}">+ ${esc(x)}</button>`).join('');
+const favTags = () => favPeople().sort((a, b) => a.name.localeCompare(b.name, 'de')).map(p => `<span class="tag like"><a href="#" data-person="${p.id}">${esc(p.name)}</a> <button data-fav-off="${p.id}" aria-label="${esc(p.name)} entfernen">✕</button></span>`).join('');
 function favCard() { // „Meine → Geschmack“
-  const l = favPeople().sort((a, b) => a.name.localeCompare(b.name, 'de'));
-  return `<div class="card"><h3 class="sec">⭐ Lieblingsleute</h3><p class="muted small">Ihre Filme und Serien werden bevorzugt vorgeschlagen. Weitere findest du über die Suche oder die Besetzung eines Films.</p>
-    ${l.length ? `<div class="fav-list">${l.map(p => `<span class="tag like"><a href="#" data-person="${p.id}">${esc(p.name)}</a> <button data-fav-off="${p.id}" aria-label="${esc(p.name)} entfernen">✕</button></span>`).join('')}</div>` : ''}
-    <div class="fav-ideas">${favChips(12)}</div></div>`;
+  return `<div class="card"><h3 class="sec">⭐ Lieblingsleute</h3>${favPeople().length ? `<div class="fav-list">${favTags()}</div>` : '<p class="muted small">Noch niemand ausgewählt.</p>'}<button class="btn wide" data-fav-page>Lieblingsleute auswählen</button></div>`;
 }
-function favHint() { // Startseite, bis es Lieblingsleute gibt
-  if (favPeople().length || settings.favHint === false) return '';
-  return `<div class="card"><h3 class="sec">⭐ Wen siehst du gern?</h3><p class="muted small">Tipp Leute an, deren Filme du öfter sehen willst.</p><div class="fav-ideas">${favChips(8)}</div>
-    <div class="row2"><button class="btn primary" data-fav-first>Die ersten vier nehmen</button><button class="btn ghost" data-fav-hide>Nicht jetzt</button></div></div>`;
+// Eigene Seite: Namen suchen, Ideen antippen, entfernen. Erreichbar über Startseite, „Meine“, Einstellungen.
+function openFavs() {
+  const p = openPage('⭐ Lieblingsleute'); p.favs = true;
+  p.body.innerHTML = `<p class="muted small">Filme und Serien mit diesen Leuten werden dir bevorzugt vorgeschlagen.</p>
+    <input id="favQ" class="input" type="search" placeholder="Name eingeben, z. B. Karoline Herfurth" autocomplete="off" enterkeyhint="search"><div id="favHits"></div><div id="favBody"></div>`;
+  let timer = 0, seq = 0;
+  $('#favQ', p.body).addEventListener('input', e => {
+    clearTimeout(timer); const q = e.target.value.trim(), box = $('#favHits', p.body), n = ++seq; if (q.length < 2) { box.innerHTML = ''; return; }
+    timer = setTimeout(async () => {
+      let l = null; try { l = ((await tmdb('/search/person', { query: q })).results || []).slice(0, 6); } catch (_) { }
+      if (n !== seq) return;
+      p.hits = l || []; box.innerHTML = !l ? '<p class="muted small">Keine Verbindung zur Filmdatenbank.</p>' : l.length ? l.map(x => `<div class="card fav-hit">${x.profile_path ? `<img src="${poster(x.profile_path, 'w185')}" alt="">` : '<span class="castph">👤</span>'}<div><b>${esc(x.name)}</b><div class="muted small">${esc((x.known_for || []).map(k => k.title || k.name).filter(Boolean).slice(0, 2).join(', '))}</div></div><button class="btn ${isFav(x.id) ? 'on' : 'primary'}" data-fav-hit="${x.id}">${isFav(x.id) ? '✓ Dabei' : '+ Auswählen'}</button></div>`).join('') : '<p class="muted small">Niemanden gefunden.</p>';
+    }, 300);
+  });
+  renderFavs(p);
 }
+function renderFavs(p) {
+  $('#favBody', p.body).innerHTML = `${favPeople().length ? `<h3 class="sec">Deine Auswahl</h3><div class="fav-list">${favTags()}</div>` : ''}<h3 class="sec">Antippen zum Auswählen</h3><div class="fav-ideas">${favChips(12)}</div>`;
+}
+const favChanged = () => { const p = pages.at(-1); if (p?.favs) renderFavs(p); render(); };
 // Leiste „Mit deinen Lieblingsleuten“ – nur, was du noch nicht kennst und schauen kannst
 let favRow = { sig: '', mix: null, html: '' };
 function favStrip(box) {
-  if (!box || !favPeople().length) return;
+  if (!box) return;
+  if (!favPeople().length) { box.innerHTML = `<div class="card"><h3 class="sec">⭐ Wen siehst du gern?</h3><p class="muted small">Tipp Leute an, deren Filme du öfter sehen willst.</p><div class="fav-ideas">${favChips(6)}</div><button class="btn primary wide" data-fav-page>🔍 Andere suchen</button></div>`; return; }
   const sig = [profiles.current, favPeople().map(p => p.id), Object.keys(data.films).length, Object.keys(data.watch).length, Object.keys(data.hidden).length, settings.onlyMine].join('|');
   if (favRow.sig === sig && favRow.mix === stripMix) { box.innerHTML = favRow.html; return; } // gleicher Stand → nichts springt
   const mix = stripMix;
@@ -76,10 +90,11 @@ function favStrip(box) {
     const { map, list } = favIndex(), { profile, table } = myTaste();
     const l = list.filter(m => !skipRec(m.key) && !isBlocked(m)).map(m => rateCand(m, profile, table)).sort((a, b) => b.match - a.match).slice(0, 60);
     const av = settings.onlyMine ? await Promise.all(l.map(m => getAvail(m.key))) : null;
-    const ok = l.filter((m, i) => !av || av[i]?.mine.length); if (!ok.length || !box.isConnected) return;
+    const ok = l.filter((m, i) => !av || av[i]?.mine.length); if (!box.isConnected) return;
     const show = sampleBy(ok, 16, m => Math.max(1, m.match - 40)).sort((a, b) => b.match - a.match);
     remember(show);
-    favRow = { sig, mix, html: `<h3 class="sec">⭐ Mit deinen Lieblingsleuten</h3><div class="hscroll">${show.map(m => miniPoster(m).replace(/<div class="mp-k">.*?<\/div>/, `<div class="mp-k">${esc(map.get(m.key)[0])}</div>`)).join('')}</div>` };
+    const none = ok.length ? '' : '<p class="muted small">Gerade läuft nichts Neues mit ihnen bei deinen Diensten.</p>';
+    favRow = { sig, mix, html: `<div class="recs-head"><h3 class="sec">⭐ Mit deinen Lieblingsleuten</h3><button class="mini" data-fav-page>Bearbeiten</button></div><div class="hscroll">${show.map(m => miniPoster(m).replace(/<div class="mp-k">.*?<\/div>/, `<div class="mp-k">${esc(map.get(m.key)[0])}</div>`)).join('')}</div>${none}` };
     box.innerHTML = favRow.html;
   }).catch(() => { });
 }
@@ -182,14 +197,17 @@ function openHits() {
 }
 
 document.addEventListener('click', e => {
-  const t = e.target.closest('[data-fav],[data-fav-name],[data-fav-off],[data-fav-first],[data-fav-hide],[data-hits]'); if (!t) return;
+  const t = e.target.closest('[data-fav],[data-fav-name],[data-fav-off],[data-fav-page],[data-fav-hit],[data-hits]'); if (!t) return;
   e.preventDefault(); e.stopPropagation();
   const d = t.dataset;
   if (d.hits !== undefined) return openHits();
   if (d.favName) { t.disabled = true; return addFavByName([d.favName]); }
-  if (d.favFirst !== undefined) { t.disabled = true; return addFavByName(favIdeas().slice(0, 4)); }
-  if (d.favHide !== undefined) { settings.favHint = false; saveSettings(); return render(); }
-  if (d.favOff) { const p = data.people[d.favOff]; if (!p) return; setFav(p, false); toast(`${p.name} entfernt`, () => { setFav(p, true); render(); }); return render(); }
+  if (d.favPage !== undefined) return openFavs();
+  if (d.favHit) {
+    const p = pages.at(-1), x = p.hits?.find(h => h.id === +d.favHit); if (!x) return; const on = !isFav(x.id);
+    setFav({ id: x.id, name: x.name, photo: x.profile_path }, on); t.textContent = on ? '✓ Dabei' : '+ Auswählen'; t.classList.toggle('primary', !on); t.classList.toggle('on', on); return favChanged();
+  }
+  if (d.favOff) { const p = data.people[d.favOff]; if (!p) return; setFav(p, false); toast(`${p.name} entfernt`, () => { setFav(p, true); favChanged(); }); return favChanged(); }
   const p = pages.at(-1), m = p?.data?.m; if (!m) return; // Schalter auf der Personen-Seite
   setFav({ id: m.id, name: m.name, photo: m.profile_path }, !isFav(m.id)); toast(isFav(m.id) ? `⭐ ${m.name} – wird bevorzugt vorgeschlagen` : `${m.name} entfernt`); renderPerson(p); render();
 }, true);

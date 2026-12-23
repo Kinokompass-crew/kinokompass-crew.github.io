@@ -281,7 +281,6 @@ function renderForYou(el) {
     ${updateBanner()}
     ${pwaCard()}
     ${forYouTop()}
-    ${favHint()}
     <div id="frCard">${inboxCard()}</div>
     ${n < 3 ? `<div class="card hint-card"><b>Je mehr du bewertest, desto besser passen die Vorschläge.</b><br>Bewerte mindestens 3 Filme oder Serien, die du kennst – am schnellsten über deinen Netflix-Verlauf.<button class="btn primary" data-nf="open">📥 Netflix-Verlauf importieren</button><button class="btn" data-go="suche">🔍 Suchen & bewerten</button></div>` : ''}
     ${homeSections()}`;
@@ -716,6 +715,7 @@ function renderMine(el) {
       <div><b>${fmtNum(Math.round(prof.avg * 10) / 10)}</b><span>Ø Note</span></div>
       <div><b>${favG ? esc(GENRES[favG[0]] || '–') : '–'}</b><span>Lieblingsgenre</span></div>
     </div>
+    <button class="btn wide" data-fav-page>⭐ Lieblingsleute auswählen${favPeople().length ? ` · ${favPeople().length}` : ''}</button>
     ${mineTools()}
     <div class="segtabs">${[['listen', 'Listen'], ['alle', 'Alle'], ['geschmack', 'Geschmack']].map(([k, l]) => `<button class="${mineMode === k ? 'on' : ''}" data-mine="${k}">${l}</button>`).join('')}</div>
     ${mineMode !== 'geschmack' ? kindSeg(mineKind, 'minekind') : ''}
