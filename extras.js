@@ -8,10 +8,7 @@ const fmtDate = iso => iso ? new Date(iso + 'T12:00:00').toLocaleDateString('de-
 const epLabel = p => `S${p.s}·E${p.e}`;
 
 /* ════════════ Wischen zwischen den Tabs ════════════ */
-function switchTab(v, dir) {
-  go(v); vib();
-  $('#view').animate([{ transform: `translateX(${dir === 'left' ? 48 : -48}px)`, opacity: 0.2 }, { transform: 'none', opacity: 1 }], { duration: 220, easing: 'cubic-bezier(.2,.8,.3,1)' });
-}
+function switchTab(v) { go(v); vib(); } // die Bewegung macht viewMotion() in motion.js
 function initTabSwipe() {
   const main = $('#view'), order = Object.keys(VIEWS);
   let sx = 0, sy = 0, dx = 0, dy = 0, active = false, horiz = null;
@@ -31,8 +28,8 @@ function initTabSwipe() {
     active = false; main.style.transform = '';
     if (!horiz) return;
     const i = order.indexOf(view);
-    if (dx < -70 && i < order.length - 1) switchTab(order[i + 1], 'left');
-    else if (dx > 70 && i > 0) switchTab(order[i - 1], 'right');
+    if (dx < -70 && i < order.length - 1) switchTab(order[i + 1]);
+    else if (dx > 70 && i > 0) switchTab(order[i - 1]);
   });
 }
 

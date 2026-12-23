@@ -106,7 +106,7 @@ const VIEWS = {
   merk: { label: 'Merkliste', icon: '🔖', render: renderWatch }
 };
 let view = 'fuerdich';
-function go(v) { view = v; render(); window.scrollTo(0, 0); }
+function go(v) { const from = view; if (v !== from) freshUntil = Date.now() + 1200; view = v; render(); window.scrollTo(0, 0); viewMotion(from, v); }
 function render() {
   $('#title').textContent = VIEWS[view].title || VIEWS[view].label;
   document.querySelectorAll('.tabbar button').forEach(b => b.classList.toggle('on', b.dataset.go === view));
@@ -133,7 +133,7 @@ function closePage() {
   const p = pages.pop(); if (!p) return false;
   if (!p.el.classList.contains('gone-x') && !p.el.classList.contains('gone-y')) p.el.style.transform = '';
   p.el.classList.remove('in'); p.el.classList.add('out');
-  setTimeout(() => p.el.remove(), 300);
+  setTimeout(() => p.el.remove(), 420);
   if (!pages.length) document.body.classList.remove('noscroll');
   p.onClose?.();
   return true;

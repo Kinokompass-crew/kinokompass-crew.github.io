@@ -27,14 +27,14 @@ const PROFILE_COLORS = ['#f5b942', '#f87171', '#fb923c', '#4ade80', '#38bdf8', '
 const reducedMotion = () => window.matchMedia?.('(prefers-reduced-motion: reduce)').matches;
 
 // color-mix() liefert „color(srgb …)“ – für die Statusleiste in rgb() umrechnen
-const plainColor = c => { const m = /^color\(srgb ([\d.]+) ([\d.]+) ([\d.]+)/.exec(c); return m ? `rgb(${m.slice(1).map(x => Math.round(x * 255)).join(', ')})` : c; };
+const plainColor = c => { const m = /^color\(srgb ([\d.]+) ([\d.]+) ([\d.]+)/.exec(c || ''); return m ? `rgb(${m.slice(1).map(x => Math.round(x * 255)).join(', ')})` : c; };
 function applyTheme() {
   const r = document.documentElement;
   r.dataset.theme = settings.theme || 'dark';
   setTint(r, settings);
   const c = curProfile()?.color;
   if (c) r.style.setProperty('--acc', c); else r.style.removeProperty('--acc');
-  document.querySelector('meta[name=theme-color]')?.setAttribute('content', plainColor(getComputedStyle(document.body).backgroundColor) || '#101014');
+  document.querySelector('meta[name=theme-color]')?.setAttribute('content', plainColor([document.body, r].map(e => getComputedStyle(e).backgroundColor).find(c => c !== 'rgba(0, 0, 0, 0)')) || '#101014');
 }
 
 /* ─── Startanimation (bzw. Vorhang im Kino-Modus) ─── */
@@ -129,6 +129,7 @@ function themeSettingsCard() {
     <div class="segtabs">${THEMES.map(t => `<button class="${(settings.theme || 'dark') === t.key ? 'on' : ''}" data-th="theme" data-v="${t.key}">${t.icon} ${t.label}</button>`).join('')}</div>
     ${tintSettings()}
     <label class="switch-row"><input type="checkbox" data-th="splash" ${settings.splash !== false ? 'checked' : ''}><span>Startanimation (im Kino-Modus: Vorhang)</span></label>
+    <label class="switch-row"><input type="checkbox" data-th="motion" ${settings.motion !== false ? 'checked' : ''}><span>Bewegung und 3D-Effekte (ausschalten, falls es ruckelt)</span></label>
     <label class="switch-row"><input type="checkbox" data-th="haptics" ${settings.haptics !== false ? 'checked' : ''}><span>Vibration bei Noten, Treffern & Co.</span></label>
     <p class="small muted">${curProfile()?.color ? 'Dein Profil hat eine eigene Farbe. Sie ersetzt bei Knöpfen und Markierungen die Farbwelt' : 'Jedes Profil kann zusätzlich eine eigene Farbe für Knöpfe und Markierungen haben'}: Profilbild → Bearbeiten.</p></div>`;
 }
@@ -139,6 +140,7 @@ document.addEventListener('click', e => {
     case 'theme': settings.theme = t.dataset.v; saveSettings(); applyTheme(); vib(); if (settings.theme === 'kino') curtain(); return p?.settings && renderSettings(p);
     case 'tint': case 'tintLevel': settings[t.dataset.th] = t.dataset.v; saveSettings(); applyTheme(); vib(); return p?.settings && renderSettings(p);
     case 'splash': settings.splash = t.checked; return saveSettings();
+    case 'motion': settings.motion = t.checked; saveSettings(); return applyMotion();
     case 'haptics': settings.haptics = t.checked; saveSettings(); return vib('success');
   }
 });
