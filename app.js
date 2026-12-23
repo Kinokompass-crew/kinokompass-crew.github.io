@@ -76,7 +76,7 @@ async function pool(items, n, fn) { let i = 0; await Promise.all(Array.from({ le
 /* ─── Verfügbarkeit bei meinen Diensten ─── */
 const availCache = new Map();
 function getAvail(key) {
-  if (!availCache.has(key)) { const { kind, id } = parseKey(key); availCache.set(key, watchProviders(kind, id).then(availability).catch(() => null)); }
+  if (!availCache.has(key)) { const { kind, id } = parseKey(key); const s = storedAvail(key); availCache.set(key, s ? Promise.resolve(availability(s)) : watchProviders(kind, id).then(p => availability(storeAvail(key, p))).catch(() => null)); }
   return availCache.get(key);
 }
 const svcLogo = s => serviceLogo(s) ? `<img class="slogo" src="${logo(serviceLogo(s))}" alt="">` : '';
@@ -186,7 +186,7 @@ function dataSig() {
   return [Object.values(data.films).map(f => f.key + ':' + f.ts).join(','), Object.keys(data.hidden).length, Object.keys(data.watch).join(','), Object.keys(data.people || {}).join(), settings.region, settings.myServices.join('|'), (settings.block || []).join(','), JSON.stringify(settings.years || {})].join('#');
 }
 // Mein Geschmack aus Noten, Wischen und „Warum nicht?“
-const myTaste = () => ({ profile: tasteProfile(data.films, Date.now(), data.votes), table: genreDimTable(data.films) });
+const myTaste = () => ({ profile: splitTaste(tasteProfile(data.films, Date.now(), data.votes)), table: genreDimTable(data.films) });
 // Nicht vorschlagen: bewertet, gemerkt, ausgeblendet oder „gerade keine Lust“ (60 Tage Pause)
 const skipRec = key => !!(data.films[key] || data.hidden[key] || data.watch[key] || (data.votes[key]?.why === 'spaeter' && Date.now() - data.votes[key].ts < 60 * 864e5));
 const surprise = () => settings.surprise ?? 2;
@@ -256,9 +256,10 @@ async function buildRecs() {
 function ensureRecs() {
   const sig = dataSig();
   if (recState.sig === sig && (recState.list || recState.loading)) return;
-  recCount = 40;
+  if (recsFromStore(sig)) return; // home.js: letzter Vorrat, sofort da
+  recCount = REC_START;
   recState = {
-    sig, list: null, err: '', loading: buildRecs().then(l => { if (recState.sig === sig) { recState.list = l; recState.loading = null; recOrder = orderRecs(l); if (view === 'fuerdich') render(); } })
+    sig, cfg: cfgSig(), prof: profiles.current, t: Date.now(), n: ratedCount(), list: null, err: '', loading: buildRecs().then(l => { if (recState.sig === sig) { recState.list = l; recState.loading = null; recOrder = orderRecs(l); saveRecs(); if (view === 'fuerdich') render(); } })
       .catch(e => { if (recState.sig === sig) { recState.err = e.message; recState.loading = null; if (view === 'fuerdich') render(); } })
   };
 }
@@ -276,30 +277,16 @@ function renderForYou(el) {
   if (!settings.apiKey) return renderSetupKey(el);
   const n = Object.keys(data.films).length;
   ensureRecs();
-  const chips = [{ key: 'alle', label: 'Alles', icon: '🎯' }, ...DIMS].map(d => `<button class="chip ${recFilter === d.key ? 'on' : ''}" data-recfilter="${d.key}">${d.icon} ${esc(d.label)}</button>`).join('');
   el.innerHTML = `
     ${updateBanner()}
     ${pwaCard()}
-    <div id="heroTip"></div>
     ${forYouTop()}
     ${favHint()}
     <div id="frCard">${inboxCard()}</div>
-    ${calendarCard()}
-    ${challengeCard()}
     ${n < 3 ? `<div class="card hint-card"><b>Je mehr du bewertest, desto besser passen die Vorschläge.</b><br>Bewerte mindestens 3 Filme oder Serien, die du kennst – am schnellsten über deinen Netflix-Verlauf.<button class="btn primary" data-nf="open">📥 Netflix-Verlauf importieren</button><button class="btn" data-go="suche">🔍 Suchen & bewerten</button></div>` : ''}
-    <div id="favStrip"></div>
-    <div id="leaveStrip"></div>
-    <div class="recs-head"><h3 class="sec">✨ Für dich</h3><button class="btn shuffle" data-act="shuffle">🔀 Neu mischen</button></div>
-    ${kindSeg(recKind, 'reckind')}
-    <div class="chips">${chips}</div>
-    <label class="switch-row"><input type="checkbox" id="onlyMine" ${settings.onlyMine ? 'checked' : ''}><span>Nur was ich bei <b>meinen Diensten</b> schauen kann</span></label>
-    ${surpriseRow()}
-    <button class="mini rec-last" data-sw="last">🕘 Zuletzt vorgeschlagen</button>
-    <div id="recs"></div>
-    ${rewatchStrip()}
-    ${trendStrip()}`;
+    ${homeSections()}`;
   favStrip($('#favStrip', el)); leavingStrip($('#leaveStrip', el));
-  $('#onlyMine', el).addEventListener('change', e => { settings.onlyMine = e.target.checked; saveSettings(); render(); });
+  $('#onlyMine', el)?.addEventListener('change', e => { settings.onlyMine = e.target.checked; saveSettings(); render(); });
   const box = $('#recs', el);
   if (recState.err) { box.innerHTML = errorBox(recState.err); return; }
   if (!recState.list) { box.innerHTML = skeleton(4); return; }
@@ -355,7 +342,8 @@ function mixStrip(items) {
 }
 
 /* ─── Abwechslung: was du schon gesehen hast, macht Pause (Regeln: varietyOrder/isResting in logic.js) ─── */
-let recOrder = null, recCount = 40, recVisible = [];
+const REC_START = 12; // danach „Mehr anzeigen“
+let recOrder = null, recCount = REC_START, recVisible = [];
 const recShown = new Set(); // seit dem Start schon in der Liste gewesen, auch wenn nicht bis dorthin gescrollt
 const shownKey = () => 'kino.shown.' + profiles.current;
 const readShown = () => { try { return JSON.parse(localStorage.getItem(shownKey())) || {}; } catch (_) { return {}; } };
@@ -392,7 +380,9 @@ function growRecs() {
     st.list = [...st.list, ...l.filter(c => !have.has(c.key) && !skipRec(c.key))];
     const vis = new Set(recVisible);
     recOrder = [...recVisible, ...orderRecs(st.list.filter(c => !vis.has(c.key)))];
-    if (view === 'fuerdich' && !pages.length && recVisible.length < recCount) render();
+    const fav = st.fav; Object.assign(st, { t: Date.now(), n: ratedCount(), fav: false }); saveRecs();
+    if (fav) recOrder = orderRecs(st.list); // neue Lieblingsleute sollen gleich vorne auftauchen
+    if (view === 'fuerdich' && !pages.length && (fav || recVisible.length < recCount)) render();
   }).catch(() => { }).finally(() => { if (growing?.st === st) growing = null; });
   growing = { st, p }; return p;
 }
@@ -402,7 +392,7 @@ async function shuffleRecs() {
   vib(); recVisible.forEach(k => recShown.add(k));
   if (unseenRecs() < 60) { const b = $('#recs'); if (b) b.innerHTML = skeleton(4); await growRecs(); if (recState !== st) return; }
   recOrder = orderRecs(st.list);
-  recCount = 40; stripMix = new Map();
+  recCount = REC_START; stripMix = new Map();
   if (view === 'fuerdich' && !pages.length) { render(); window.scrollTo({ top: 0, behavior: 'smooth' }); }
   if (unseenRecs() < 250) growRecs(); // schon für das nächste Mal
 }
@@ -480,9 +470,9 @@ async function loadTrends() {
 function ensureTrends() {
   const sig = settings.myServices.join('|') + settings.region + (settings.block || []).join(',') + JSON.stringify(settings.years || {});
   if (trendState.sig === sig) return;
-  trendState = { sig, data: null, err: '' };
-  loadTrends().then(d => { if (trendState.sig === sig) { trendState.data = d; if ((view === 'trends' || view === 'fuerdich') && !pages.length) render(); } })
-    .catch(e => { if (trendState.sig === sig) { trendState.err = e.message; if (view === 'trends') render(); } });
+  const old = trendsFromStore(sig); trendState = { sig, data: old?.d || null, err: '' }; if (old?.fresh) return;
+  loadTrends().then(d => { if (trendState.sig === sig) { trendState.data = d; saveTrends(sig, d); if (old && view === 'fuerdich') return; if ((view === 'trends' || view === 'fuerdich') && !pages.length) render(); } })
+    .catch(e => { if (trendState.sig === sig) { if (!old) trendState.err = e.message; if (view === 'trends') render(); } });
 }
 function renderTrends(el) {
   if (!settings.apiKey) return renderSetupKey(el);
@@ -561,7 +551,7 @@ async function openItem(key) {
   try {
     const { kind, id } = parseKey(key); const d = await details(kind, id);
     p.item = d; p.title.textContent = d.title; known.set(key, { ...pre, ...d });
-    availCache.set(key, Promise.resolve(availability(d.providers)));
+    availCache.set(key, Promise.resolve(availability(storeAvail(key, d.providers))));
     if (pages.includes(p)) renderDetail(p);
   } catch (e) { p.body.innerHTML = errorBox(e.message); }
 }
@@ -888,7 +878,7 @@ document.addEventListener('click', async e => {
   if (t.dataset.svc) {
     const k = t.dataset.svc, i = settings.myServices.indexOf(k);
     if (i >= 0) settings.myServices.splice(i, 1); else settings.myServices.push(k);
-    saveSettings(); vib(); recState.sig = ''; trendState.sig = ''; return renderSettings(page);
+    saveSettings(); vib(); availCache.clear(); recState.sig = ''; trendState.sig = ''; return renderSettings(page);
   }
   if (page?.rate) {
     const r = page.rate;

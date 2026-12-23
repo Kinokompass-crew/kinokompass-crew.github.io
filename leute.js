@@ -42,7 +42,7 @@ function setFav(p, on) {
   data.people = data.people || {};
   if (on) { data.people[p.id] = { id: p.id, name: p.name, photo: p.photo || '', ts: stamp() }; delete data.tomb['people:' + p.id]; }
   else { delete data.people[p.id]; data.tomb['people:' + p.id] = stamp(); }
-  save(); vib();
+  recState.fav = true; favRow.sig = ''; save(); vib();
 }
 async function addFavByName(names) {
   const got = [];
@@ -66,8 +66,12 @@ function favHint() { // Startseite, bis es Lieblingsleute gibt
     <div class="row2"><button class="btn primary" data-fav-first>Die ersten vier nehmen</button><button class="btn ghost" data-fav-hide>Nicht jetzt</button></div></div>`;
 }
 // Leiste „Mit deinen Lieblingsleuten“ – nur, was du noch nicht kennst und schauen kannst
+let favRow = { sig: '', mix: null, html: '' };
 function favStrip(box) {
   if (!box || !favPeople().length) return;
+  const sig = [profiles.current, favPeople().map(p => p.id), Object.keys(data.films).length, Object.keys(data.watch).length, Object.keys(data.hidden).length, settings.onlyMine].join('|');
+  if (favRow.sig === sig && favRow.mix === stripMix) { box.innerHTML = favRow.html; return; } // gleicher Stand → nichts springt
+  const mix = stripMix;
   loadFavCredits().then(async () => {
     const { map, list } = favIndex(), { profile, table } = myTaste();
     const l = list.filter(m => !skipRec(m.key) && !isBlocked(m)).map(m => rateCand(m, profile, table)).sort((a, b) => b.match - a.match).slice(0, 60);
@@ -75,7 +79,8 @@ function favStrip(box) {
     const ok = l.filter((m, i) => !av || av[i]?.mine.length); if (!ok.length || !box.isConnected) return;
     const show = sampleBy(ok, 16, m => Math.max(1, m.match - 40)).sort((a, b) => b.match - a.match);
     remember(show);
-    box.innerHTML = `<h3 class="sec">⭐ Mit deinen Lieblingsleuten</h3><div class="hscroll">${show.map(m => miniPoster(m).replace(/<div class="mp-k">.*?<\/div>/, `<div class="mp-k">${esc(map.get(m.key)[0])}</div>`)).join('')}</div>`;
+    favRow = { sig, mix, html: `<h3 class="sec">⭐ Mit deinen Lieblingsleuten</h3><div class="hscroll">${show.map(m => miniPoster(m).replace(/<div class="mp-k">.*?<\/div>/, `<div class="mp-k">${esc(map.get(m.key)[0])}</div>`)).join('')}</div>` };
+    box.innerHTML = favRow.html;
   }).catch(() => { });
 }
 
@@ -104,7 +109,7 @@ const groupsOf = c => [c.kind || 'movie', ...(c.genres || []).map(g => 'g' + g),
 // Prozent ohne Selbstkorrektur (raw); forNote = ohne Lieblingsleute-Bonus, daraus wird der Notentipp – auch für die Trefferquote, dort mit einem Profil ohne den Titel selbst
 function rawScore(c, profile, table, fp) {
   const fe = featsOf(c.key), favs = favIndex().map.get(c.key) || [];
-  const s = scoreCandidate({ ...c, kws: fe?.k.map(x => x[1]) }, profile, table);
+  const s = scoreCandidate({ ...c, kws: fe?.k.map(x => x[1]) }, profile.byKind?.[c.kind || 'movie'] || profile, table);
   let { bonus, taste, best } = fineBonus(fe, fp, favs);
   if (!fe && c.tags?.length) { // Besetzung noch nicht geladen: Fundstelle zählt
     const b = Math.min(8, c.tags.reduce((a, t) => a + t.w * 6, 0)); bonus += b; taste += b;
@@ -126,12 +131,23 @@ function hitsNow() {
   const sig = profiles.current + '|' + all.length + '|' + all.reduce((a, f) => Math.max(a, f.ts || 0), 0) + '|' + fpNow().covered + '|' + favIndex().sig;
   if (hitMemo.sig === sig) return hitMemo.v;
   const list = [...all].sort((a, b) => (b.ts || 0) - (a.ts || 0)).slice(0, 150);
-  const rows = list.map(f => {
+  // Jeder Titel mit einem Profil ohne ihn selbst – einmal je Mischung aus „alles zusammen“ und „Filme/Serien getrennt“
+  const kinds = ['movie', 'tv'].map(k => all.filter(f => (f.kind || 'movie') === k).length), ws = Math.min(...kinds) >= 15 ? SPLIT : [0], rows = ws.map(() => []);
+  for (const f of list) {
     const rest = { ...data.films }; delete rest[f.key];
-    return { key: f.key, note: f.note, groups: groupsOf(f), m: rawScore(f, tasteProfile(rest, Date.now(), data.votes), genreDimTable(rest), featureProfile(rest, feats)).forNote };
-  });
-  hitMemo = { sig, v: hitStats(rows) };
+    const p = tasteProfile(rest, Date.now(), data.votes), own = ws.length > 1 ? tasteProfile(onlyKind(rest, f.kind || 'movie'), Date.now(), data.votes) : null, t = genreDimTable(rest), fp = featureProfile(rest, feats);
+    ws.forEach((w, i) => rows[i].push({ key: f.key, note: f.note, groups: groupsOf(f), m: rawScore(f, mixProfile(p, own, w), t, fp).forNote }));
+  }
+  const res = rows.map(hitStats); let bi = 0;
+  res.forEach((r, i) => { if (r.errPlain < res[bi].errPlain - (bi ? 0 : 0.02)) bi = i; }); // getrennt nur, wenn es messbar hilft
+  hitMemo = { sig, v: { ...res[bi], split: ws[bi], splitTest: ws.length > 1 ? { all: res[0].errPlain, own: Math.min(...res.slice(1).map(r => r.errPlain)) } : null } };
   return hitMemo.v;
+}
+// Hängt bei Bedarf je ein eigenes Profil für Filme und Serien an (rawScore nimmt das passende)
+function splitTaste(profile) {
+  const w = hitsNow()?.split; if (!w) return profile;
+  const own = k => mixProfile(profile, tasteProfile(onlyKind(data.films, k), Date.now(), data.votes), w);
+  return { ...profile, byKind: { movie: own('movie'), tv: own('tv') } };
 }
 // Mein Tipp für einen Titel, den du noch nicht bewertet hast
 function tipFor(item) {
@@ -161,6 +177,7 @@ function openHits() {
     <div class="card"><h3 class="sec">Echte Tipps</h3>${real.length ? `<p>${realHit} von ${real.length} getroffen, seit ich vor jeder neuen Bewertung tippe.</p>` : '<p class="muted small">Ab jetzt merke ich mir vor jeder neuen Bewertung meinen Tipp. Hier siehst du dann, wie oft er stimmt.</p>'}</div>
     ${gs.length ? `<div class="card"><h3 class="sec">Wo ich gut liege – und wo nicht</h3>${gs.map(x => `<div class="hit-row"><span>${esc(groupName(x.g))}</span><span class="hit-bar"><i style="width:${Math.round(x.q * 100)}%"></i></span><span class="muted small">${x.hit}/${x.n}</span></div>${Math.abs(x.off) >= 0.4 ? `<p class="muted small hit-off">Du bewertest hier im Schnitt ${one(Math.abs(x.off))} ${x.off > 0 ? 'besser' : 'schlechter'}, als ich tippe.</p>` : ''}`).join('')}</div>` : ''}
     <div class="card"><h3 class="sec">Selbstkorrektur</h3><p class="small">${h.on ? `Aktiv: Ich gleiche meine typischen Fehler aus. Das senkt den Fehler von ${fmtNum(h.errPlain.toFixed(2))} auf ${fmtNum(h.errCorr.toFixed(2))} Noten.` : 'Gerade aus: Meine Fehler haben noch kein klares Muster, eine Korrektur würde die Tipps nicht verbessern. Ich prüfe das nach jeder Bewertung neu.'}</p></div>
+    <div class="card"><h3 class="sec">Filme und Serien getrennt lernen</h3><p class="small">${!h.splitTest ? 'Dafür brauche ich je 15 bewertete Filme und Serien.' : h.split ? `Aktiv: Dein Geschmack zählt zu ${Math.round(h.split * 100)} % getrennt. Das senkt den Fehler von ${fmtNum(h.splitTest.all.toFixed(2))} auf ${fmtNum(h.splitTest.own.toFixed(2))} Noten.` : `Gerade aus: Getrennt läge ich nicht besser (${fmtNum(h.splitTest.own.toFixed(2))} statt ${fmtNum(h.splitTest.all.toFixed(2))} Noten daneben). Ich prüfe das nach jeder Bewertung neu.`}</p></div>
     ${miss.length ? `<h3 class="sec">Am weitesten daneben</h3>${miss.map(r => { const f = data.films[r.key]; return `<div class="frow card" data-open="${r.key}">${posterImg(f, 'w185')}<div class="frow-main"><div class="ftitle">${esc(f.title)}</div><div class="muted small">${esc(metaLine(f))}</div><div class="frow-meta"><span class="note ${noteClass(f.note)}">Du: ${f.note}</span><span class="tmdb">Tipp: ${one(r.p)}</span></div></div></div>`; }).join('')}` : ''}`;
 }
 

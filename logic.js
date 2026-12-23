@@ -467,6 +467,18 @@ function fineBonus(fe, fp, favs = []) {
   return { bonus: clamp(b, -14, 22), taste, best };
 }
 
+/* ─── Filme und Serien getrennt lernen ───
+   Mischt das gemeinsame Profil mit einem, das nur Titel derselben Art kennt (w = Anteil des getrennten). */
+const SPLIT = [0, 0.25, 0.5, 0.75];
+function mixProfile(all, own, w) {
+  if (!w) return all;
+  const o = { ...all, genre: {}, dim: {} };
+  for (const g of new Set([...Object.keys(all.genre), ...Object.keys(own.genre)])) o.genre[g] = (1 - w) * (all.genre[g] || 0) + w * (own.genre[g] || 0);
+  for (const k of DIM_KEYS) o.dim[k] = (1 - w) * (all.dim[k] || 0) + w * (own.dim[k] || 0);
+  return o;
+}
+const onlyKind = (films, kind) => Object.fromEntries(Object.entries(films).filter(([, f]) => (f.kind || 'movie') === kind));
+
 /* ─── Trefferquote ───
    rows = [{ key, note, m: Prozent vor der Bewertung, groups: [...] }]. Aus den Paaren lernt die App, welche Note zu welcher
    Prozentzahl gehört, und in welchen Gruppen (Genre, Film/Serie, deutsch) sie systematisch danebenliegt.
@@ -532,6 +544,6 @@ function mergeData(a, b) {
   return out;
 }
 
-const KinoLogic = { DIMS, DIM_KEYS, REWATCH, LEVELS, FEELINGS, GENRES, GENRE_PRIOR, TV_GENRE_MAP, TV_GENRE_OF, normGenres, keyOf, KIND_LABEL, migrateData, advanceEpisode, episodesLeft, parseCsv, nfDate, parseNetflix, groupNetflix, yearStats, featureProfile, fineBonus, refineDims, fitNotes, noteOf, biasOf, hitStats, recencyWeight, primaryCategory, uniqueCategoryLists, findDuplicates, dupNorm, genreDimTable, estimateDims, suggestDims, tasteProfile, scoreCandidate, shownAt, isResting, sampleBy, varietyOrder, SURPRISE, categoryLists, fitsDim, mergeData, clamp };
+const KinoLogic = { DIMS, DIM_KEYS, REWATCH, LEVELS, FEELINGS, GENRES, GENRE_PRIOR, TV_GENRE_MAP, TV_GENRE_OF, normGenres, keyOf, KIND_LABEL, migrateData, advanceEpisode, episodesLeft, parseCsv, nfDate, parseNetflix, groupNetflix, yearStats, featureProfile, fineBonus, refineDims, SPLIT, mixProfile, onlyKind, fitNotes, noteOf, biasOf, hitStats, recencyWeight, primaryCategory, uniqueCategoryLists, findDuplicates, dupNorm, genreDimTable, estimateDims, suggestDims, tasteProfile, scoreCandidate, shownAt, isResting, sampleBy, varietyOrder, SURPRISE, categoryLists, fitsDim, mergeData, clamp };
 if (typeof module !== 'undefined') module.exports = KinoLogic;
 else Object.assign(globalThis, KinoLogic);

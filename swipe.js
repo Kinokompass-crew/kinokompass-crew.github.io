@@ -54,7 +54,7 @@ document.addEventListener('change', async e => {
   if (e.target.id !== 'surprise') return;
   settings.surprise = +e.target.value; saveSettings(); vib();
   if (!recState.list) return;
-  recOrder = orderRecs(recState.list); recCount = 40; render();
+  recOrder = orderRecs(recState.list); recCount = REC_START; render();
   if (settings.surprise >= 3 || unseenRecs() < 60) growRecs(); // Titel aus fremden Genres dazuholen
 });
 
@@ -90,7 +90,7 @@ function openSwipe() {
 }
 function endSwipe(p) {
   if (!p.sw.hist.length) return;
-  rescoreRecs(false); recCount = 40; render(); growRecs();
+  rescoreRecs(false); recCount = REC_START; render(); growRecs();
   toast(`👆 ${p.sw.hist.length} gewischt – deine Vorschläge sind angepasst`);
 }
 // Stapel nachfüllen: nur Titel, die (falls eingestellt) bei deinen Diensten laufen

@@ -905,3 +905,11 @@ body.noscroll .page-back { opacity: 1; pointer-events: auto; cursor: pointer; }
 .fd-ov { display: -webkit-box; -webkit-line-clamp: 3; -webkit-box-orient: vertical; overflow: hidden; margin: 4px 0; }
 #fdText { resize: vertical; min-height: 84px; }
 .leaving { font-size: 13px; font-weight: 600; color: var(--acc); margin: 6px 0; }
+
+/* ─── Startseite (home.js) ─── */
+.quick { display: grid; grid-template-columns: repeat(4, 1fr); gap: 8px; margin-bottom: 14px; }
+.qtile { display: flex; flex-direction: column; align-items: center; gap: 2px; min-width: 0; padding: 10px 4px; border: 1px solid var(--line); border-radius: 16px; background: var(--card); color: var(--text); font: inherit; cursor: pointer; }
+.qtile b { font-size: 13px; } .qtile .small { font-size: 11px; color: var(--muted); text-align: center; }
+.qi { font-size: 24px; line-height: 1.2; }
+.recs-head { flex-wrap: wrap; } .recs-head .sec { flex: 1; }
+.home-row { display: flex; align-items: center; gap: 8px; } .home-row label { flex: 1; display: flex; align-items: center; gap: 10px; }

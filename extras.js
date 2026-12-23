@@ -46,7 +46,7 @@ function markToday(key) {
 }
 function forYouTop() {
   if (!settings.apiKey) return '';
-  return `${importQueueCard()}<button class="today-btn" data-xact="today"><span class="today-dice">🎲</span><span><b>Was schauen wir heute?</b><span class="small">Ein passender Vorschlag – bei deinen Diensten</span></span></button><button class="today-btn" data-sw="open"><span class="today-dice">👆</span><span><b>Wisch-Modus</b><span class="small">Wisch dich durch – so lernt die App deinen Geschmack</span></span></button>${watchingRow(true)}`;
+  return `${importQueueCard()}${watchingRow(true)}`;
 }
 function openToday() { const p = openPage('Was schauen wir heute?'); p.today = true; renderToday(p); }
 function renderToday(p, resultHtml) {
@@ -100,7 +100,7 @@ async function pickToday(p) {
     const maxMin = o.time === 'bett' ? minutesToBed() : +o.time;
     if (c.kind === 'movie' && o.time !== 'egal' && (!d.runtime || d.runtime > maxMin)) continue;
     todaySeen.add(c.key); markToday(c.key); known.set(c.key, { ...c, ...d });
-    availCache.set(c.key, Promise.resolve(availability(d.providers)));
+    availCache.set(c.key, Promise.resolve(availability(storeAvail(c.key, d.providers))));
     if (!pages.includes(p)) return;
     renderToday(p, todayCard({ ...c, ...d }, availability(d.providers), mates));
     fillAvail(p.body); vib();
@@ -227,7 +227,7 @@ async function checkAlerts(force) {
   alerts.last = Date.now();
   await checkLeaving(); // „Bald weg“
   for (const f of Object.values(data.watch)) {
-    availCache.delete(f.key);
+    forgetAvail(f.key);
     const av = await getAvail(f.key); if (!av) continue;
     const now = av.mine.map(s => s.key).sort().join(',');
     const before = alerts.base[f.key];
@@ -239,7 +239,7 @@ async function checkAlerts(force) {
   }
   // dasselbe für Serien, die du gerade schaust
   for (const p of Object.values(data.progress)) {
-    availCache.delete(p.key);
+    forgetAvail(p.key);
     const av = await getAvail(p.key); if (!av) continue;
     const now = av.mine.map(s => s.key).sort().join(','), bk = 'p:' + p.key, before = alerts.base[bk];
     const gone = (before || '').split(',').filter(k => k && !now.split(',').includes(k));
@@ -276,6 +276,7 @@ function openAlerts() {
 /* ════════════ Einstellungen: OMDb, Benachrichtigungen, QR ════════════ */
 function settingsExtras() {
   return `
+    <div class="card"><h3 class="sec">🏠 Startseite</h3><p class="small muted">Bereiche ausblenden und sortieren.</p><button class="btn" data-home="edit">Startseite anpassen</button></div>
     ${leavingSettings()}
     ${planerSettingsCard()}
     ${themeSettingsCard()}
