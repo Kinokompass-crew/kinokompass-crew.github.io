@@ -122,7 +122,7 @@ function openPage(title, opts = {}) {
   el.innerHTML = `<div class="page-bar"><button class="back" aria-label="Zurück">‹</button><div class="page-title">${esc(title)}</div></div><div class="page-body"></div>`;
   $('#pages').appendChild(el);
   const p = { el, body: $('.page-body', el), title: $('.page-title', el), onClose: opts.onClose };
-  pages.push(p);
+  pages.push(p); pageOpened = Date.now();
   $('.back', el).onclick = () => closePage();
   attachSwipe(p);
   document.body.classList.add('noscroll');
@@ -139,16 +139,15 @@ function closePage() {
   return true;
 }
 function closeAllPages() { while (pages.length) closePage(); }
-// Großer Bildschirm: Seiten stehen als Spalte rechts – ein Klick daneben schließt sie (und löst dort sonst nichts aus).
-// Tab-Leiste und Knöpfe in der Kopfzeile funktionieren weiter.
+// Daneben tippen schließt: .page-back liegt als dunkle Fläche hinter der Seite (Handy: Streifen über dem Film, sonst links).
+// Kurz nach dem Öffnen nicht reagieren, sonst schließt ein Doppelklick die Seite gleich wieder.
+let pageOpened = 0;
 document.addEventListener('click', e => {
-  const t = e.target, beside = t === document.body || t === document.documentElement || t.closest?.('#view, .topbar');
-  if (!pages.length || !beside || t.closest('.topbar button')) return;
-  e.preventDefault(); e.stopImmediatePropagation();
+  if (!e.target.closest?.('.page-back') || !pages.length || Date.now() - pageOpened < 350) return;
   const r = pages.at(-1).rate; // angefangene Bewertung nicht aus Versehen verwerfen
   if (r && r.note !== (data.films[r.item.key]?.note || 0)) return toast('Bewertung noch nicht gespeichert – mit ‹ verwerfen');
-  closeAllPages();
-}, true);
+  vib(); closeAllPages();
+});
 // Nach rechts wischen (überall) oder nach unten wischen (wenn ganz oben) schließt die Seite
 function attachSwipe(p) {
   const el = p.el; let sx = 0, sy = 0, dx = 0, dy = 0, mode = null, t0 = 0;

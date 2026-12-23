@@ -876,3 +876,15 @@ button.upd { width: 100%; text-align: left; }
 /* Ausgeschaltet (Einstellungen) bzw. „Bewegung reduzieren“ im System */
 .no-motion body::before, .no-motion body::after, .no-motion .hero-tip-bg, .no-motion .hero-tip-main > *, .no-motion .backdrop, .no-motion .tf { animation: none !important; }
 @media (prefers-reduced-motion: reduce) { *::before, *::after { animation: none !important; transition: none !important; } }
+
+/* ─── Daneben tippen schließt die Seite (app.js) ─── */
+.page-back { position: fixed; inset: 0; z-index: 49; background: rgba(0, 0, 0, .5); opacity: 0; pointer-events: none; transition: opacity .3s; }
+body.noscroll .page-back { opacity: 1; pointer-events: auto; cursor: pointer; }
+/* Handy: Filmansicht als Blatt, darüber bleibt ein Streifen zum Schließen frei */
+@media (max-width: 639px) {
+  .detail-page { top: calc(var(--safe-t) + 64px); border-radius: 22px 22px 0 0; overflow: hidden; }
+  .detail-page .page-bar { padding-top: 6px; }
+}
+/* Mittlere Fenster: links bleibt ein Streifen frei */
+@media (min-width: 640px) and (max-width: 999px) { .page { left: max(120px, 18vw); } }
+@media (min-width: 1000px) { .page-back { left: var(--side); } }
