@@ -38,7 +38,7 @@ async function loadCalendar() {
     const { profile, table } = myTaste();
     const up = remember((await upcomingDE()).filter(m => !isBlocked(m) && !data.films[m.key] && !data.hidden[m.key] && !data.watch[m.key]));
     for (const m of up) {
-      const sc = scoreCandidate(m, profile, table);
+      const sc = rateCand(m, profile, table);
       if (Object.keys(data.films).length >= 3 && sc.match < 65) continue;
       push(m.date, m, '🎬 Kinostart', Object.keys(data.films).length >= 3 ? `passt zu dir: ${sc.match} %` : 'demnächst im Kino', 'tipp');
     }

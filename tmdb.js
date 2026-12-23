@@ -101,7 +101,7 @@ async function searchAll(query, kind = 'alle') {
 // Details inkl. Streaming-Anbieter, Laufzeit/Staffeln, Regie/Besetzung, FSK, Trailer und Empfehlungen
 async function details(kind, id) {
   const tv = kind === 'tv';
-  const m = await tmdb(`/${kind}/${id}`, { append_to_response: `watch/providers,${tv ? 'aggregate_credits,content_ratings,external_ids' : 'credits,release_dates'},recommendations,videos`, include_video_language: 'de,en,null' });
+  const m = await tmdb(`/${kind}/${id}`, { append_to_response: `watch/providers,${tv ? 'aggregate_credits,content_ratings,external_ids' : 'credits,release_dates'},recommendations,videos,keywords`, include_video_language: 'de,en,null' });
   const base = slim(m, kind);
   const fsk = tv ? m.content_ratings?.results?.find(r => r.iso_3166_1 === 'DE')?.rating || ''
     : m.release_dates?.results?.find(r => r.iso_3166_1 === 'DE')?.release_dates?.find(d => d.certification)?.certification || '';
@@ -122,6 +122,7 @@ async function details(kind, id) {
     directors: (tv ? (m.created_by || []) : (credits?.crew || []).filter(c => c.job === 'Director')).slice(0, 2).map(c => ({ id: c.id, name: c.name, photo: c.profile_path || '' })),
     cast: (credits?.cast || []).slice(0, 10).map(c => ({ id: c.id, name: c.name, photo: c.profile_path || '', role: c.character || c.roles?.[0]?.character || '' })),
     providers: provFrom(m['watch/providers']),
+    feats: { v: 2, l: m.original_language || '', k: ((tv ? m.keywords?.results : m.keywords?.keywords) || []).slice(0, 25).map(k => [k.id, k.name]), p: [...(tv ? (m.created_by || []) : (credits?.crew || []).filter(c => c.job === 'Director')).slice(0, 2), ...(credits?.cast || []).slice(0, 8)].map(x => [x.id, x.name]) },
     trailers: pickTrailers(m.videos?.results),
     recs: (m.recommendations?.results || []).map(x => slim(x, kind))
   };

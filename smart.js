@@ -40,21 +40,22 @@ const KW_TONE = {
 Object.assign(KW_DE, KW_TONE, { 'courtroom drama': 'Gerichtsdrama', 'legal drama': 'Justizdrama', 'legal thriller': 'Justizthriller', 'trial': 'Prozess', 'judge': 'Richter' });
 const kwName = n => KW_DE[String(n).toLowerCase()] || n;
 
-async function fetchFeatures(key) {
+// v 2: 8 statt 4 Rollen und Originalsprache
+async function loadFeats(key) {
   const { kind, id } = parseKey(key);
   const m = await tmdb(`/${kind}/${id}`, { append_to_response: 'keywords,credits' });
   const kws = (kind === 'tv' ? m.keywords?.results : m.keywords?.keywords) || [];
   const lead = kind === 'tv' ? (m.created_by || []) : (m.credits?.crew || []).filter(c => c.job === 'Director');
-  feats[key] = { k: kws.slice(0, 25).map(k => [k.id, k.name]), p: [...lead.slice(0, 2), ...(m.credits?.cast || []).slice(0, 4)].map(x => [x.id, x.name]) };
-  saveFeats();
+  return { v: 2, l: m.original_language || '', k: kws.slice(0, 25).map(k => [k.id, k.name]), p: [...lead.slice(0, 2), ...(m.credits?.cast || []).slice(0, 8)].map(x => [x.id, x.name]) };
 }
+async function fetchFeatures(key) { feats[key] = await loadFeats(key); saveFeats(); }
 // Fehlende Titel nachladen – die mit deutlichen Noten zuerst. Wartet höchstens `budget` ms, der Rest läuft weiter.
 let featRun = null;
 function ensureFeatures(budget = 4000) {
   if (!featRun) {
     const all = Object.values(data.films).filter(f => f.note);
     const avg = all.length ? all.reduce((a, f) => a + f.note, 0) / all.length : 6.5;
-    const todo = all.filter(f => !feats[f.key]).sort((a, b) => Math.abs(b.note - avg) - Math.abs(a.note - avg)).slice(0, 300);
+    const todo = all.filter(f => feats[f.key]?.v !== 2).sort((a, b) => Math.abs(b.note - avg) - Math.abs(a.note - avg)).slice(0, 300);
     if (!todo.length) return Promise.resolve();
     const before = featureProfile(data.films, feats).covered;
     featRun = pool(todo, 4, f => fetchFeatures(f.key).catch(() => { })).then(() => {
@@ -81,14 +82,6 @@ function smartCandidates(add, jobs) {
     jobs.push(safe(discoverRandom('movie', { with_people: p.id, 'vote_count.gte': 100 })).then(l => l.forEach(m => add(m, null, tag))));
   }
   return fp;
-}
-// Bonus und Begründung für Treffer über Themen/Personen
-function smartBonus(c) {
-  if (!c.tags?.length) return c;
-  const bonus = Math.min(8, c.tags.reduce((a, t) => a + t.w * 6, 0));
-  const best = [...c.tags].sort((a, b) => b.w - a.w)[0];
-  const why = best.t === 'kw' ? `Thema „${best.name}“ magst du` : `mit ${best.name}`;
-  return { ...c, match: Math.min(99, Math.round(c.match + bonus)), reasons: [why, ...(c.reasons || [])].slice(0, 2) };
 }
 // „Meine → Geschmack“: Themen und Personen anzeigen
 function tasteExtras() {

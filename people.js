@@ -16,7 +16,7 @@ async function openPerson(id) {
       .filter(c => { if (seen.has(c.key)) return false; seen.set(c.key, 1); return !(c.kind === 'tv' && /talk|show|award|oscar|golden globe/i.test(c.title)) && (c.votes >= 20 || data.films[c.key]); });
     remember(credits);
     const { profile, table } = myTaste();
-    p.data = { m, credits: credits.map(c => ({ ...c, ...scoreCandidate(c, profile, table) })) };
+    p.data = { m, credits: credits.map(c => rateCand(c, profile, table)) };
     p.title.textContent = m.name;
     renderPerson(p);
   } catch (e) { p.body.innerHTML = errorBox(e.message); }
@@ -33,6 +33,7 @@ function renderPerson(p) {
     <div class="person-head">${m.profile_path ? `<img class="person-img" src="${poster(m.profile_path, 'w342')}" alt="">` : '<div class="person-img ph">👤</div>'}
       <div><h2>${esc(m.name)}</h2><div class="muted small">${esc({ Acting: 'Schauspiel', Directing: 'Regie', Writing: 'Drehbuch', Production: 'Produktion' }[m.known_for_department] || m.known_for_department || '')}${age ? ` · ${age} Jahre${m.deathday ? ' (†)' : ''}` : ''}${m.place_of_birth ? ' · ' + esc(m.place_of_birth) : ''}</div>
       <div class="stats mini-stats"><div><b>${credits.length}</b><span>Titel</span></div><div><b>${mine.length}</b><span>kennst du</span></div><div><b>${mine.length ? fmtNum(avg.toFixed(1)) : '–'}</b><span>deine Ø</span></div></div></div></div>
+    <button class="btn wide ${isFav(m.id) ? 'on' : ''}" data-fav>${isFav(m.id) ? '⭐ Lieblingsmensch – antippen zum Entfernen' : '☆ Zu Lieblingsleuten'}</button>
     ${m.biography ? `<details class="more"><summary>Über ${esc(m.name.split(' ')[0])}</summary><p class="small">${esc(m.biography.slice(0, 900))}${m.biography.length > 900 ? ' …' : ''}</p></details>` : ''}
     <div class="segtabs">${[['passt', `Passt zu dir (${fits.length})`], ['kenne', `Kennst du (${mine.length})`], ['alle', 'Alle']].map(([k, l]) => `<button class="${p.tab === k ? 'on' : ''}" data-ptab="${k}">${l}</button>`).join('')}</div>
     ${list.length ? list.slice(0, 60).map(c => `<div class="frow card" data-open="${c.key}">${posterImg(c, 'w185')}<div class="frow-main"><div class="ftitle">${esc(c.title)}</div><div class="muted small">${esc(metaLine(c))}${c.role ? ' · ' + esc(c.role) : ''}</div>
@@ -51,7 +52,7 @@ async function openChain(key, trail = []) {
     const { kind, id } = parseKey(key);
     const recs = remember((await recommendationsFor(kind, id)).filter(m => !isBlocked(m)));
     const { profile, table } = myTaste();
-    const list = recs.map(m => ({ ...m, ...scoreCandidate(m, profile, table) })).sort((a, b) => (!!data.films[a.key]) - (!!data.films[b.key]) || b.match - a.match);
+    const list = recs.map(m => rateCand(m, profile, table)).sort((a, b) => (!!data.films[a.key]) - (!!data.films[b.key]) || b.match - a.match);
     const path = [...trail, { key, title: start?.title || '' }];
     p.body.innerHTML = `<div class="chain">
       <div class="trail">${path.map((x, i) => `<span class="${i === path.length - 1 ? 'cur' : ''}">${esc(x.title)}</span>`).join('<span class="arrow">→</span>')}</div>

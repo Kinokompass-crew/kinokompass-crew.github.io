@@ -17,8 +17,8 @@ const curProfile = () => profiles.list.find(p => p.id === profiles.current && !p
 if (!curProfile() || curProfile().id !== profiles.current) profiles.current = (curProfile() || { id: 'p1' }).id;
 const dataKey = (id = profiles.current) => id === 'p1' ? 'kino.v1' : 'kino.v1.' + id;
 function saveProfiles() { try { localStorage.setItem(PROF_KEY, JSON.stringify(profiles)); } catch (_) { } }
-const EMPTY = () => ({ v: 1, films: {}, watch: {}, progress: {}, hidden: {}, votes: {}, tomb: {} });
-function loadData(id) { const d = migrateData(load(dataKey(id), EMPTY())); if (!d.progress) d.progress = {}; if (!d.votes) d.votes = {}; return d; }
+const EMPTY = () => ({ v: 1, films: {}, watch: {}, progress: {}, hidden: {}, votes: {}, people: {}, tomb: {} });
+function loadData(id) { const d = migrateData(load(dataKey(id), EMPTY())); if (!d.progress) d.progress = {}; if (!d.votes) d.votes = {}; if (!d.people) d.people = {}; return d; }
 const settings = load(SET_KEY, { apiKey: '', region: 'DE', onlyMine: true });
 if (!Array.isArray(settings.myServices)) { settings.myServices = [...DEFAULT_SERVICES]; settings.onlyMine = true; delete settings.myProviders; }
 if (!Array.isArray(settings.block)) settings.block = ['anime', '16']; // Nutzerwunsch: keine Anime, keine Animationsfilme
@@ -27,7 +27,7 @@ function saveSettings() { try { localStorage.setItem(SET_KEY, JSON.stringify(set
 function save() { try { localStorage.setItem(dataKey(), JSON.stringify(data)); } catch (_) { } syncAfterChange(); if (typeof friendsSyncSoon === 'function') friendsSyncSoon(); }
 saveSettings(); saveProfiles(); try { localStorage.setItem(dataKey(), JSON.stringify(data)); } catch (_) { }
 function replaceData(d) {
-  const next = { v: 1, films: {}, watch: {}, progress: {}, hidden: {}, votes: {}, tomb: {}, ...migrateData(d) };
+  const next = { v: 1, films: {}, watch: {}, progress: {}, hidden: {}, votes: {}, people: {}, tomb: {}, ...migrateData(d) };
   if (JSON.stringify(next) === JSON.stringify(data)) return; // nichts Neues → Ansicht nicht stören
   data = next; try { localStorage.setItem(dataKey(), JSON.stringify(data)); } catch (_) { }
   if (!pages.length && view !== 'suche') render();
@@ -183,7 +183,7 @@ let recState = { sig: '', list: null, err: '', loading: null };
 let recFilter = 'alle', recKind = 'alle';
 const trendKeys = new Set(); // was diese Woche im Trend ist (für das 🔥-Abzeichen)
 function dataSig() {
-  return [Object.values(data.films).map(f => f.key + ':' + f.ts).join(','), Object.keys(data.hidden).length, Object.keys(data.watch).join(','), settings.region, settings.myServices.join('|'), (settings.block || []).join(','), JSON.stringify(settings.years || {})].join('#');
+  return [Object.values(data.films).map(f => f.key + ':' + f.ts).join(','), Object.keys(data.hidden).length, Object.keys(data.watch).join(','), Object.keys(data.people || {}).join(), settings.region, settings.myServices.join('|'), (settings.block || []).join(','), JSON.stringify(settings.years || {})].join('#');
 }
 // Mein Geschmack aus Noten, Wischen und „Warum nicht?“
 const myTaste = () => ({ profile: tasteProfile(data.films, Date.now(), data.votes), table: genreDimTable(data.films) });
@@ -202,6 +202,8 @@ async function buildRecs() {
     if (tag && !c.tags.some(x => x.name === tag.name)) c.tags.push(tag);
   };
   await ensureFeatures(); // Themen & Personen deiner Titel (beim ersten Mal höchstens 4 s warten)
+  await loadFavCredits(); // Titel deiner Lieblingsleute
+  favIndex().list.forEach(m => add(m));
   const jobs = [];
   smartCandidates(add, jobs);
   const safe = p => p.catch(() => []);
@@ -246,7 +248,10 @@ async function buildRecs() {
   const far = Object.keys(GENRES).map(Number).filter(g => g < 10762 && !topGenres.includes(g) && !isBlocked({ genres: [g] }) && (profile.genre[g] || 0) > -0.1);
   for (const g of sampleBy(far, [0, 0, 1, 3, 6][surprise()], () => 1)) take(discoverRandom('movie', { ...(ids ? { with_watch_providers: ids, with_watch_monetization_types: 'flatrate|free|ads' } : {}), with_genres: g, sort_by: 'vote_average.desc', 'vote_count.gte': 300 }));
   await Promise.all(jobs);
-  return remember([...cands.values()].map(c => smartBonus({ ...c, ...scoreCandidate(c, profile, table) })).sort((a, b) => b.match - a.match));
+  const rate = l => l.map(c => rateCand(c, profile, table)).sort((a, b) => b.match - a.match);
+  const first = rate([...cands.values()]);
+  await refineFeats(first); // bei den besten genauer hinschauen: Themen und Besetzung
+  return remember(rate(first));
 }
 function ensureRecs() {
   const sig = dataSig();
@@ -261,7 +266,7 @@ function ensureRecs() {
 function rescoreRecs(keepVisible = true) {
   if (!recState.list) return;
   const { profile, table } = myTaste();
-  recState.list = remember(recState.list.filter(c => !skipRec(c.key)).map(({ match, reasons, est, ...c }) => smartBonus({ ...c, ...scoreCandidate(c, profile, table) })));
+  recState.list = remember(recState.list.filter(c => !skipRec(c.key)).map(c => rateCand(c, profile, table)));
   recState.sig = dataSig();
   const vis = new Set(keepVisible ? recVisible : []);
   recOrder = [...vis, ...orderRecs(recState.list.filter(c => !vis.has(c.key)))];
@@ -277,10 +282,12 @@ function renderForYou(el) {
     ${pwaCard()}
     <div id="heroTip"></div>
     ${forYouTop()}
+    ${favHint()}
     <div id="frCard">${inboxCard()}</div>
     ${calendarCard()}
     ${challengeCard()}
     ${n < 3 ? `<div class="card hint-card"><b>Je mehr du bewertest, desto besser passen die Vorschläge.</b><br>Bewerte mindestens 3 Filme oder Serien, die du kennst – am schnellsten über deinen Netflix-Verlauf.<button class="btn primary" data-nf="open">📥 Netflix-Verlauf importieren</button><button class="btn" data-go="suche">🔍 Suchen & bewerten</button></div>` : ''}
+    <div id="favStrip"></div>
     <div class="recs-head"><h3 class="sec">✨ Für dich</h3><button class="btn shuffle" data-act="shuffle">🔀 Neu mischen</button></div>
     ${kindSeg(recKind, 'reckind')}
     <div class="chips">${chips}</div>
@@ -290,6 +297,7 @@ function renderForYou(el) {
     <div id="recs"></div>
     ${rewatchStrip()}
     ${trendStrip()}`;
+  favStrip($('#favStrip', el));
   $('#onlyMine', el).addEventListener('change', e => { settings.onlyMine = e.target.checked; saveSettings(); render(); });
   const box = $('#recs', el);
   if (recState.err) { box.innerHTML = errorBox(recState.err); return; }
@@ -574,6 +582,7 @@ function renderDetail(p) {
       : `<div class="where no"><div class="where-h">✗ Nicht bei deinen Diensten</div><div class="small muted">${esc(SERVICES.filter(s => settings.myServices.includes(s.key)).map(s => s.name).join(', '))}</div></div>`}
     <div class="scores">
       <div class="score"><div class="big">★ ${fmtNum(d.vote)}</div><div class="muted small">allgemein · ${fmtVotes(d.votes)} Stimmen</div></div>
+      ${tipScore(d, mine)}
       <div class="score" data-omdb hidden></div>
       ${mine ? `<div class="score"><div class="big ${noteClass(mine.note)}">${mine.note}/10</div><div class="muted small">deine Note ${FEELINGS.find(x => x.key === mine.feeling)?.icon || ''}</div></div>` : ''}
     </div>
@@ -689,15 +698,15 @@ function renderRate(p) {
   }
 }
 function saveRating(p) {
-  const r = p.rate, k = r.item.key;
-  data.films[k] = { ...r.item, note: r.note, feeling: r.feeling, comment: r.comment.trim(), dims: r.dims, rewatch: r.rewatch, seen: data.films[k]?.seen || new Date().toISOString().slice(0, 10), ts: stamp() };
+  const r = p.rate, k = r.item.key, old = data.films[k], pred = old ? old.pred : tipFor(r.item); // Tipp VOR der Bewertung festhalten
+  data.films[k] = { ...r.item, note: r.note, feeling: r.feeling, comment: r.comment.trim(), dims: r.dims, rewatch: r.rewatch, seen: data.films[k]?.seen || new Date().toISOString().slice(0, 10), ts: stamp(), ...(pred ? { pred } : {}) };
   if (data.watch[k]) { delete data.watch[k]; data.tomb['watch:' + k] = stamp(); }
   delete data.tomb['films:' + k];
   save(); vib(r.note >= 9 ? 'success' : 'light');
   closePage();
   if (r.note >= 9) confetti();
   setTimeout(checkWeekDone, 600);
-  toast(`„${r.item.title}“ gespeichert – Vorschläge werden angepasst`);
+  toast(!old && pred ? `Gespeichert. Mein Tipp war ${fmtNum(pred.p)}${Math.abs(pred.p - r.note) <= 1 ? ' – getroffen 🎯' : ' – daraus lerne ich'}` : `„${r.item.title}“ gespeichert – Vorschläge werden angepasst`);
   refresh();
 }
 
@@ -744,6 +753,8 @@ function renderMine(el) {
     box.innerHTML = `<div class="card"><h3 class="sec">Was dir gefällt</h3><p class="muted small">Rechts = hebt deine Note, links = senkt sie. Aus deinen Noten und der Kurz-Abfrage berechnet.</p>
       ${prof.count < 3 ? '<p class="hint">Ab 3 Bewertungen wird das aussagekräftig.</p>' : ''}
       ${dims.map(d => bar(`${d.icon} ${d.label}`, d.v)).join('')}</div>
+      ${favCard()}
+      ${hitCard()}
       ${tasteExtras()}
       <div class="card"><h3 class="sec">Genres</h3>${genres.map(([g, v]) => bar(esc(GENRES[g]), v, `<span class="muted small">${prof.genreCount[g]}</span>`)).join('') || '<p class="muted">Noch keine Daten.</p>'}</div>`;
   }
@@ -772,7 +783,7 @@ function renderWatch(el) {
   Promise.all(list.map(f => getAvail(f.key))).then(avs => {
     if (view !== 'merk') return;
     const { profile, table } = myTaste(), showMatch = Object.keys(data.films).length >= 3;
-    const items = list.map((f, i) => ({ f, av: avs[i], sc: scoreCandidate(f, profile, table) }));
+    const items = list.map((f, i) => ({ f, av: avs[i], sc: rateCand(f, profile, table) }));
     const card = ({ f, av, sc }) => `<div class="rec card" data-open="${f.key}">${posterImg(f)}
       <div class="rec-main"><div class="rec-top">${showMatch ? `<span class="match ${sc.match >= 75 ? 'hi' : sc.match >= 55 ? 'mid' : ''}">${sc.match} %</span>` : ''}<span class="tmdb">★ ${fmtNum(f.vote)}</span></div>
         <div class="ftitle">${esc(f.title)}</div><div class="muted small">${esc(metaLine(f))} · gemerkt ${new Date(f.added || f.ts).toLocaleDateString('de-DE')}</div>

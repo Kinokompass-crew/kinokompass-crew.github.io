@@ -109,6 +109,18 @@ function estimateDims(genres, table) {
   }
   return out;
 }
+// Schlagworte (TMDB) sagen genauer als das Genre, wie ein Titel ist: „hilarious“ → lustig, „suspenseful“ → spannend …
+const KW_DIM = [
+  ['lustig', /hilarious|witty|parody|satire|spoof|slapstick|comedy|amused|playful|absurd/], ['spannung', /suspens|tense|twist|cat and mouse|whodunit|serial killer|hostage|kidnapping|conspiracy|psychological thriller/],
+  ['action', /car chase|shootout|gunfight|martial arts|one-man army|explosion|action hero|fistfight/], ['gefuehl', /empathetic|sad|heartwarming|depressing|tearjerker|grief|terminal illness|inspirational|hopeful/],
+  ['tiefe', /thoughtful|philosoph|based on true story|social|courtroom|racism|holocaust|moral|biography/], ['grusel', /frighten|haunted|slasher|gore|supernatural horror|jump scare|demon|horrified/],
+  ['romantik', /romantic|romance|love story|falling in love|wedding/], ['dumm', /gross.?out|raunchy|stoner|buddy comedy|cheerful/]
+];
+function refineDims(est, kws) {
+  const o = { ...est }, l = (kws || []).map(k => String(k).toLowerCase());
+  if (l.length) for (const [k, re] of KW_DIM) { const n = l.filter(x => re.test(x)).length; if (n) o[k] = round1(clamp(o[k] + Math.min(1.5, n * 0.75), 0, 4)); }
+  return o;
+}
 // Vorschlag für die Kurz-Abfrage, damit man meist nur noch korrigieren muss
 function suggestDims(genres, films) { const e = estimateDims(genres, genreDimTable(films)); const o = {}; for (const k of DIM_KEYS) o[k] = clamp(Math.round(e[k]), 0, 4); return o; }
 
@@ -175,7 +187,7 @@ function scoreCandidate(cand, profile, table) {
     if (best) reasons.push(`du magst ${GENRES[best] || 'das Genre'}`);
   }
   // 2. Eigenschaften, die dir gefallen (geschätzt aus den Genres)
-  const est = estimateDims(gs, table);
+  const est = refineDims(estimateDims(gs, table), cand.kws);
   let dScore = 0, topDim = null, topVal = 0;
   for (const k of DIM_KEYS) { const c = (est[k] / 4) * (profile.dim[k] || 0); dScore += c; if (c > topVal) { topVal = c; topDim = k; } }
   s += dScore * 1.4;
@@ -439,6 +451,47 @@ function featureProfile(films, feats, now = Date.now()) {
   return { kw: acc('k'), people: acc('p'), covered: list.length };
 }
 
+/* ─── Feinschliff: Themen, Leute, Lieblingsleute ───
+   fe = Merkmale des Titels { k: [[id,name]], p: [[id,name]] }, fp = featureProfile(), favs = Namen deiner Lieblingsleute darin.
+   Zählt auch Negatives (Themen/Leute, die bei dir schlecht ankamen). Ergebnis in Prozentpunkten. */
+function fineBonus(fe, fp, favs = []) {
+  let b = 0, best = null;
+  const see = (list, prof, unit, type) => {
+    const by = new Map(prof.map(x => [x.id, x])); let sum = 0;
+    for (const [id, name] of list || []) { const x = by.get(id); if (!x || favs.includes(name)) continue; sum += x.w * unit; if (x.w > 0.08 && (!best || x.w * unit > best.v)) best = { type, name, v: x.w * unit }; }
+    return clamp(sum, -8, 8);
+  };
+  if (fe && fp) b += see(fe.k, fp.kw, 6, 'kw') + see(fe.p, fp.people, 9, 'p');
+  const taste = clamp(b, -14, 14); // ohne Lieblingsleute: die sagen „will ich sehen“, nicht „gebe ich eine hohe Note“
+  if (favs.length) { b += 14 + Math.min(6, (favs.length - 1) * 3); best = { type: 'fav', name: favs.slice(0, 2).join(' und '), v: 99 }; }
+  return { bonus: clamp(b, -14, 22), taste, best };
+}
+
+/* ─── Trefferquote ───
+   rows = [{ key, note, m: Prozent vor der Bewertung, groups: [...] }]. Aus den Paaren lernt die App, welche Note zu welcher
+   Prozentzahl gehört, und in welchen Gruppen (Genre, Film/Serie, deutsch) sie systematisch danebenliegt.
+   Jede Zeile wird ohne sich selbst geschätzt. Die Korrektur gilt nur, wenn sie den Fehler dabei wirklich verkleinert. */
+function fitNotes(rows) {
+  const n = rows.length; if (!n) return { mx: 60, my: 7, b: 0.05, bias: {} };
+  const mx = rows.reduce((a, r) => a + r.m, 0) / n, my = rows.reduce((a, r) => a + r.note, 0) / n;
+  let xy = 0.05 * 800, xx = 800; for (const r of rows) { xy += (r.m - mx) * (r.note - my); xx += (r.m - mx) ** 2; } // Startannahme: 20 Prozentpunkte = 1 Note
+  const b = clamp(xy / xx, 0.01, 0.15), sum = {}, cnt = {}, bias = {};
+  for (const r of rows) for (const g of r.groups) { sum[g] = (sum[g] || 0) + r.note - (my + b * (r.m - mx)); cnt[g] = (cnt[g] || 0) + 1; }
+  for (const g in sum) if (cnt[g] >= 3) bias[g] = sum[g] / (cnt[g] + 6);
+  return { mx, my, b, bias };
+}
+const biasOf = (fit, groups) => { const l = (groups || []).map(g => fit.bias[g]).filter(x => x !== undefined); return l.length ? clamp(l.reduce((a, x) => a + x, 0) / Math.sqrt(l.length), -1, 1) : 0; };
+const noteOf = (fit, m, groups, corr) => clamp(fit.my + fit.b * (m - fit.mx) + (corr ? biasOf(fit, groups) : 0), 1, 10);
+function hitStats(rows) {
+  const out = rows.map((r, i) => { const fit = fitNotes(rows.filter((_, j) => j !== i)); return { ...r, plain: noteOf(fit, r.m, r.groups, false), corr: noteOf(fit, r.m, r.groups, true) }; });
+  const mae = k => out.length ? out.reduce((a, r) => a + Math.abs(r[k] - r.note), 0) / out.length : 0;
+  const errPlain = mae('plain'), errCorr = mae('corr'), on = rows.length >= 15 && errCorr < errPlain - 0.02;
+  out.forEach(r => { r.p = on ? r.corr : r.plain; r.hit = Math.abs(r.p - r.note) <= 1; });
+  const group = {}; for (const r of out) for (const g of r.groups) { const x = group[g] = group[g] || { n: 0, hit: 0, off: 0 }; x.n++; x.hit += r.hit; x.off += r.note - r.p; }
+  for (const g in group) group[g].off /= group[g].n;
+  return { rows: out, n: out.length, hits: out.filter(r => r.hit).length, err: on ? errCorr : errPlain, errPlain, errCorr, on, group, fit: fitNotes(rows) };
+}
+
 /* ─── Alte Stände (nur Filme, Schlüssel = TMDB-ID) auf „m123“ umstellen ─── */
 function migrateData(d) {
   if (!d) return d;
@@ -452,7 +505,7 @@ function migrateData(d) {
     out[part] = o;
   }
   const hid = {}; for (const [k, v] of Object.entries(d.hidden || {})) hid[/^[mt]\d+$/.test(k) ? k : 'm' + k] = v; out.hidden = hid;
-  const tomb = {}; for (const [k, v] of Object.entries(d.tomb || {})) { const [p, id] = k.split(':'); tomb[p + ':' + (/^[mt]\d+$/.test(id) ? id : 'm' + id)] = v; } out.tomb = tomb;
+  const tomb = {}; for (const [k, v] of Object.entries(d.tomb || {})) { const [p, id] = k.split(':'); tomb[p + ':' + (p === 'people' || /^[mt]\d+$/.test(id) ? id : 'm' + id)] = v; } out.tomb = tomb;
   return out;
 }
 
@@ -460,8 +513,8 @@ function migrateData(d) {
    Je Film/Merklisten-Eintrag gewinnt der neuere Zeitstempel; Löschungen über tomb{"films:m123": ts}. */
 function mergeData(a, b) {
   a = migrateData(a) || {}; b = migrateData(b) || {};
-  const out = { v: 1, films: {}, watch: {}, progress: {}, hidden: {}, votes: {}, tomb: {} };
-  for (const part of ['films', 'watch', 'progress', 'votes', 'tomb', 'hidden']) {
+  const out = { v: 1, films: {}, watch: {}, progress: {}, hidden: {}, votes: {}, people: {}, tomb: {} };
+  for (const part of ['films', 'watch', 'progress', 'votes', 'people', 'tomb', 'hidden']) {
     const all = { ...(a[part] || {}) };
     for (const [id, x] of Object.entries(b[part] || {})) {
       const y = all[id];
@@ -479,6 +532,6 @@ function mergeData(a, b) {
   return out;
 }
 
-const KinoLogic = { DIMS, DIM_KEYS, REWATCH, LEVELS, FEELINGS, GENRES, GENRE_PRIOR, TV_GENRE_MAP, TV_GENRE_OF, normGenres, keyOf, KIND_LABEL, migrateData, advanceEpisode, episodesLeft, parseCsv, nfDate, parseNetflix, groupNetflix, yearStats, featureProfile, recencyWeight, primaryCategory, uniqueCategoryLists, findDuplicates, dupNorm, genreDimTable, estimateDims, suggestDims, tasteProfile, scoreCandidate, shownAt, isResting, sampleBy, varietyOrder, SURPRISE, categoryLists, fitsDim, mergeData, clamp };
+const KinoLogic = { DIMS, DIM_KEYS, REWATCH, LEVELS, FEELINGS, GENRES, GENRE_PRIOR, TV_GENRE_MAP, TV_GENRE_OF, normGenres, keyOf, KIND_LABEL, migrateData, advanceEpisode, episodesLeft, parseCsv, nfDate, parseNetflix, groupNetflix, yearStats, featureProfile, fineBonus, refineDims, fitNotes, noteOf, biasOf, hitStats, recencyWeight, primaryCategory, uniqueCategoryLists, findDuplicates, dupNorm, genreDimTable, estimateDims, suggestDims, tasteProfile, scoreCandidate, shownAt, isResting, sampleBy, varietyOrder, SURPRISE, categoryLists, fitsDim, mergeData, clamp };
 if (typeof module !== 'undefined') module.exports = KinoLogic;
 else Object.assign(globalThis, KinoLogic);
