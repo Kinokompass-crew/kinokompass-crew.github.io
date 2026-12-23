@@ -900,3 +900,8 @@ body.noscroll .page-back { opacity: 1; pointer-events: auto; cursor: pointer; }
 .hit-bar { height: 8px; border-radius: 4px; background: var(--line); overflow: hidden; }
 .hit-bar i { display: block; height: 100%; border-radius: 4px; background: var(--acc); }
 .hit-off { margin: 2px 0 0; }
+
+/* ─── Wie hieß der noch?, Bald weg (finden.js) ─── */
+.fd-ov { display: -webkit-box; -webkit-line-clamp: 3; -webkit-box-orient: vertical; overflow: hidden; margin: 4px 0; }
+#fdText { resize: vertical; min-height: 84px; }
+.leaving { font-size: 13px; font-weight: 600; color: var(--acc); margin: 6px 0; }

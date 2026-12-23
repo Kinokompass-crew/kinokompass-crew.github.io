@@ -225,6 +225,7 @@ function addAlert(msg, key) {
 async function checkAlerts(force) {
   if (!settings.apiKey || (!force && Date.now() - alerts.last < 3 * 3600e3)) return;
   alerts.last = Date.now();
+  await checkLeaving(); // „Bald weg“
   for (const f of Object.values(data.watch)) {
     availCache.delete(f.key);
     const av = await getAvail(f.key); if (!av) continue;
@@ -275,6 +276,7 @@ function openAlerts() {
 /* ════════════ Einstellungen: OMDb, Benachrichtigungen, QR ════════════ */
 function settingsExtras() {
   return `
+    ${leavingSettings()}
     ${planerSettingsCard()}
     ${themeSettingsCard()}
     <div class="card"><h3 class="sec">👥 Freunde</h3>
@@ -327,7 +329,7 @@ async function saveOmdb(val) {
 // GitHub-Tokens (Workspace-Sync, Freunde) nur, wenn ausdrücklich für ein EIGENES Gerät gewünscht – ein Freund würde sonst als du auftreten
 async function qrPayload(withTokens) {
   await tokenReady; await frTokenReady;
-  return JSON.stringify({ kk: 1, tmdb: settings.apiKey, omdb: settings.omdbKey || '', svc: settings.myServices, region: settings.region, ...(withTokens ? { gh: syncCfg.token || '', fr: frToken || '', frRepo: fr.repo || '' } : {}) });
+  return JSON.stringify({ kk: 1, tmdb: settings.apiKey, omdb: settings.omdbKey || '', sa: settings.saKey || '', svc: settings.myServices, region: settings.region, ...(withTokens ? { gh: syncCfg.token || '', fr: frToken || '', frRepo: fr.repo || '' } : {}) });
 }
 async function openQrShow(withTokens = false) {
   const p = pages.at(-1)?.qrShow ? pages.at(-1) : openPage('Einrichtung übertragen'); p.qrShow = true;
@@ -372,6 +374,7 @@ async function applyQr(cfg) {
   if (Array.isArray(cfg.svc) && cfg.svc.length) settings.myServices = cfg.svc.filter(k => SERVICES.some(s => s.key === k));
   if (cfg.region) settings.region = cfg.region;
   if (cfg.omdb) settings.omdbKey = cfg.omdb;
+  if (cfg.sa) settings.saKey = cfg.sa;
   saveSettings();
   const ok = cfg.tmdb ? await testAndSaveKey(cfg.tmdb) : false;
   if (cfg.gh) { await setToken(cfg.gh); syncNow(true); }

@@ -288,6 +288,7 @@ function renderForYou(el) {
     ${challengeCard()}
     ${n < 3 ? `<div class="card hint-card"><b>Je mehr du bewertest, desto besser passen die Vorschläge.</b><br>Bewerte mindestens 3 Filme oder Serien, die du kennst – am schnellsten über deinen Netflix-Verlauf.<button class="btn primary" data-nf="open">📥 Netflix-Verlauf importieren</button><button class="btn" data-go="suche">🔍 Suchen & bewerten</button></div>` : ''}
     <div id="favStrip"></div>
+    <div id="leaveStrip"></div>
     <div class="recs-head"><h3 class="sec">✨ Für dich</h3><button class="btn shuffle" data-act="shuffle">🔀 Neu mischen</button></div>
     ${kindSeg(recKind, 'reckind')}
     <div class="chips">${chips}</div>
@@ -297,7 +298,7 @@ function renderForYou(el) {
     <div id="recs"></div>
     ${rewatchStrip()}
     ${trendStrip()}`;
-  favStrip($('#favStrip', el));
+  favStrip($('#favStrip', el)); leavingStrip($('#leaveStrip', el));
   $('#onlyMine', el).addEventListener('change', e => { settings.onlyMine = e.target.checked; saveSettings(); render(); });
   const box = $('#recs', el);
   if (recState.err) { box.innerHTML = errorBox(recState.err); return; }
@@ -525,12 +526,12 @@ function showSearch() {
   if (searchErr) { box.innerHTML = errorBox(searchErr); return; }
   if (!searchRes) {
     const recent = Object.values(data.films).sort((a, b) => b.ts - a.ts).slice(0, 6);
-    box.innerHTML = searchSuggestHtml() + (recent.length ? `<h3 class="sec">Zuletzt bewertet</h3>${recent.map(f => itemRow(f)).join('')}` : `<div class="empty">Tippe einen Titel ein – z.&nbsp;B. „Fluch der Karibik“, „Breaking Bad“ oder „Haus des Geldes“.</div>`);
+    box.innerHTML = findBtn() + searchSuggestHtml() + (recent.length ? `<h3 class="sec">Zuletzt bewertet</h3>${recent.map(f => itemRow(f)).join('')}` : `<div class="empty">Tippe einen Titel ein – z.&nbsp;B. „Fluch der Karibik“, „Breaking Bad“ oder „Haus des Geldes“.</div>`);
     return;
   }
   // Person oben, wenn der Name gut passt (z. B. „Adam Sandler“); sonst nach den ersten Treffern
   const pq = normTitle(searchQ), top = searchPpl.filter(x => normTitle(x.name).includes(pq) || pq.includes(normTitle(x.name)));
-  box.innerHTML = searchRes.length || searchPpl.length ? top.map(personRow).join('') + searchRes.slice(0, 30).map((f, i) => (i === 3 ? searchPpl.filter(x => !top.includes(x)).map(personRow).join('') : '') + itemRow(f, true)).join('') : `<div class="empty">Nichts gefunden. Prüf die Schreibweise oder versuch den Originaltitel.</div>`;
+  box.innerHTML = searchRes.length || searchPpl.length ? top.map(personRow).join('') + searchRes.slice(0, 30).map((f, i) => (i === 3 ? searchPpl.filter(x => !top.includes(x)).map(personRow).join('') : '') + itemRow(f, true)).join('') : `<div class="empty">Nichts gefunden. Prüf die Schreibweise oder versuch den Originaltitel.</div>${findBtn(searchQ.trim())}`;
   fillAvail(box);
 }
 function itemRow(f, live) {
@@ -580,6 +581,7 @@ function renderDetail(p) {
     ${av.mine.length ? `<div class="where yes"><div class="where-h">✓ Kannst du schauen</div><div class="svc-list">${av.mine.map(s => `<span class="svc">${svcLogo(s)}${esc(s.name)}</span>`).join('')}</div>
       <button class="btn primary wide" data-act="play" data-key="${d.key}" data-svc-key="${av.mine[0].key}">▶ Jetzt bei ${esc(av.mine[0].name)} schauen</button></div>`
       : `<div class="where no"><div class="where-h">✗ Nicht bei deinen Diensten</div><div class="small muted">${esc(SERVICES.filter(s => settings.myServices.includes(s.key)).map(s => s.name).join(', '))}</div></div>`}
+    ${leavingBadge(d.key)}
     <div class="scores">
       <div class="score"><div class="big">★ ${fmtNum(d.vote)}</div><div class="muted small">allgemein · ${fmtVotes(d.votes)} Stimmen</div></div>
       ${tipScore(d, mine)}
@@ -787,7 +789,7 @@ function renderWatch(el) {
     const card = ({ f, av, sc }) => `<div class="rec card" data-open="${f.key}">${posterImg(f)}
       <div class="rec-main"><div class="rec-top">${showMatch ? `<span class="match ${sc.match >= 75 ? 'hi' : sc.match >= 55 ? 'mid' : ''}">${sc.match} %</span>` : ''}<span class="tmdb">★ ${fmtNum(f.vote)}</span></div>
         <div class="ftitle">${esc(f.title)}</div><div class="muted small">${esc(metaLine(f))} · gemerkt ${new Date(f.added || f.ts).toLocaleDateString('de-DE')}</div>
-        <div class="avail">${availBadge(av)}</div>
+        <div class="avail">${availBadge(av)}</div>${leavingBadge(f.key)}
         <div class="prio-row">${PRIOS.map(p => `<button class="prio ${(f.prio || 'later') === p.key ? 'on' : ''}" data-prio="${p.key}" data-key="${f.key}" title="${p.label}">${p.icon}</button>`).join('')}
           <button class="mini" data-act="rate" data-key="${f.key}">✔ Gesehen</button><button class="mini ghost" data-act="unwatch" data-key="${f.key}" aria-label="Entfernen">✕</button></div>
       </div></div>`;
